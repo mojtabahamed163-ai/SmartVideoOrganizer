@@ -1,0 +1,115 @@
+name: Android APK and checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks-and-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Generate Android project
+        run: CI=1 pnpm exec expo prebuild --platform android
+
+      - name: Enforce video-only Android permissions
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          manifest = ET.parse("android/app/src/main/AndroidManifest.xml").getroot()
+          android_ns = "{http://schemas.android.com/apk/res/android}"
+          tools_ns = "{http://schemas.android.com/tools}"
+          active = {
+              item.get(android_ns + "name")
+              for item in manifest.findall("uses-permission")
+              if item.get(tools_ns + "node") != "remove"
+          }
+          required = "android.permission.READ_MEDIA_VIDEO"
+          forbidden = {
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_MEDIA_LOCATION",
+              "android.permission.READ_MEDIA_IMAGES",
+              "android.permission.READ_MEDIA_AUDIO",
+              "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+              "android.permission.READ_EXTERNAL_STORAGE",
+              "android.permission.WRITE_EXTERNAL_STORAGE",
+              "android.permission.MANAGE_EXTERNAL_STORAGE",
+              "android.permission.RECORD_AUDIO",
+          }
+          if required not in active:
+              raise SystemExit("Missing READ_MEDIA_VIDEO permission")
+          found = sorted(active & forbidden)
+          if found:
+              raise SystemExit(f"Unexpected broad/media permissions: {found}")
+          application = manifest.find("application")
+          if application is None or application.get(android_ns + "requestLegacyExternalStorage") == "true":
+              raise SystemExit("Legacy external storage access must remain disabled")
+          print("Only video media access is active; network and legacy storage access are disabled.")
+          PY
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Verify packaged APK permissions
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          aapt=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -n "$aapt"
+          permissions=$("$aapt" dump permissions "$apk")
+          printf '%s\n' "$permissions"
+          grep -q "android.permission.READ_MEDIA_VIDEO" <<< "$permissions"
+          if grep -Eq "INTERNET|ACCESS_MEDIA_LOCATION|READ_MEDIA_IMAGES|READ_MEDIA_AUDIO|READ_MEDIA_VISUAL_USER_SELECTED|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE|RECORD_AUDIO" <<< "$permissions"; then
+            echo 'The built APK contains an unexpected network, photo, audio, or broad storage permission.'
+            exit 1
+          fi
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartVideoOrganizer-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
