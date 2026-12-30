@@ -22,6 +22,14 @@ export async function getVideosForFolder(_folderId: string): Promise<VideoAsset[
   return [];
 }
 
+export async function getVideosByIds(_videoIds: string[]): Promise<VideoAsset[]> {
+  return [];
+}
+
+export async function getVideoRelativePath(_videoId: string): Promise<string> {
+  throw new Error("فحص مسار فيديو الهاتف غير متاح في معاينة الويب.");
+}
+
 export async function moveVideoToCategory(
   _video: VideoAsset,
   _category: VideoCategory,

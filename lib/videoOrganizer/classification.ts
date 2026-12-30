@@ -37,33 +37,29 @@ function normalize(text: string): string {
 export function classifyVideoContent(
   extractedText: string,
   frameSimilarity: number,
+  speechText = "",
 ): ClassificationResult {
-  const text = normalize(extractedText);
+  const visualText = normalize(extractedText);
+  const spokenText = normalize(speechText);
+  const combinedText = `${visualText} ${spokenText}`.trim();
   const scores = new Map<VideoCategory, number>();
   for (const rule of RULES) {
-    const score = rule.terms.reduce((total, term) => total + (text.includes(normalize(term)) ? 1 : 0), 0);
+    const visualScore = rule.terms.reduce((total, term) => total + (visualText.includes(normalize(term)) ? 1 : 0), 0);
+    const speechScore = rule.terms.reduce((total, term) => total + (spokenText.includes(normalize(term)) ? 1 : 0), 0);
+    const score = visualScore + speechScore * 1.25;
     if (score > 0) scores.set(rule.category, score);
   }
 
-  // النصيحة لها أولوية مقصودة حتى لو ظهرت مفردات ترفيهية في النص نفسه.
+  // A meaningful spoken or visible self-development hint outranks entertainment vocabulary.
   const adviceScore = scores.get("تطوير الذات ونصائح") ?? 0;
   if (adviceScore > 0) {
     return {
       category: "تطوير الذات ونصائح",
-      confidence: Math.min(0.92, 0.68 + adviceScore * 0.08),
-      reason: "عُثر على كلمات مرتبطة بالنصيحة أو تطوير الذات.",
+      confidence: Math.min(0.94, 0.68 + adviceScore * 0.08),
+      reason: "عُثر على كلمات مرتبطة بالنصيحة أو تطوير الذات في النص المرئي أو الكلام المحلي.",
       frameSimilarity,
       extractedText,
-    };
-  }
-
-  if (frameSimilarity > 95) {
-    return {
-      category: "خلفيات وموسيقى",
-      confidence: 0.62,
-      reason: "الإطاران متشابهان بأكثر من 95%؛ لم يُحلّل الصوت في هذه المرحلة.",
-      frameSimilarity,
-      extractedText,
+      speechText,
     };
   }
 
@@ -72,19 +68,34 @@ export function classifyVideoContent(
     const [category, score] = ranked[0];
     return {
       category,
-      confidence: Math.min(0.86, 0.56 + score * 0.1),
-      reason: "تطابقت كلمات من النص المحلي مع كلمات الفئة.",
+      confidence: Math.min(0.9, 0.56 + score * 0.1),
+      reason: speechText.trim()
+        ? "دُمجت كلمات النص المرئي مع تفريغ الصوت المحلي لمطابقة الفئة."
+        : "تطابقت كلمات من النص المرئي المحلي مع كلمات الفئة.",
       frameSimilarity,
       extractedText,
+      speechText,
+    };
+  }
+
+  if (frameSimilarity > 95 && combinedText.length === 0) {
+    return {
+      category: "خلفيات وموسيقى",
+      confidence: 0.62,
+      reason: "الإطاران متشابهان بأكثر من 95% ولم يُستخرج كلام؛ لا يؤكد ذلك وجود موسيقى.",
+      frameSimilarity,
+      extractedText,
+      speechText,
     };
   }
 
   return {
     category: null,
     confidence: 0,
-    reason: "لا توجد إشارة نصية أو بصرية كافية للتصنيف؛ سيبقى الفيديو في مكانه.",
+    reason: "لا توجد إشارة نصية أو صوتية أو بصرية كافية للتصنيف؛ سيبقى الفيديو في مكانه.",
     frameSimilarity,
     extractedText,
+    speechText,
   };
 }
 

@@ -16,6 +16,7 @@ export interface VideoAsset {
   mediaType: "video";
   durationSeconds: number;
   fileSizeBytes: number;
+  modifiedTimeMs?: number;
   albumId: string | null;
   albumName: string;
 }
@@ -34,6 +35,7 @@ export interface ClassificationResult {
   reason: string;
   frameSimilarity: number;
   extractedText: string;
+  speechText: string;
 }
 
 export interface MovedVideo {

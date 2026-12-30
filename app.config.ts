@@ -83,9 +83,8 @@ const config: ExpoConfig & { logoUrl: string } = {
     },
     predictiveBackGestureEnabled: false,
     package: env.androidPackage,
-    permissions: ["android.permission.READ_MEDIA_VIDEO"],
+    permissions: ["android.permission.READ_MEDIA_VIDEO", "android.permission.INTERNET"],
     blockedPermissions: [
-      "android.permission.INTERNET",
       "android.permission.ACCESS_NETWORK_STATE",
       "android.permission.ACCESS_LOCAL_NETWORK",
       "android.permission.ACCESS_MEDIA_LOCATION",

@@ -1,16 +1,19 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useKeepAwake } from "expo-keep-awake";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { analyzeVideoLocally, type ProcessingMode } from "@/lib/videoOrganizer/analyze";
-import { saveSortHistoryEntry } from "@/lib/videoOrganizer/history";
-import { getVideosForFolder, getVideoPermissionState, moveVideoToCategory } from "@/lib/videoOrganizer/media";
+import { downloadAudioModel, getAudioModelDownloadProgress, getAudioModelStatus, getStoredBatchCandidates, updateStoredBatchState } from "@/lib/videoOrganizer/audio";
+import { buildCategoryBatches, MINIMUM_BATCH_SIZE, type VideoCandidate } from "@/lib/videoOrganizer/batch-queue";
+import { isValidVideoCategory } from "@/lib/videoOrganizer/classification";
+import { readSortHistory, saveSortHistoryEntry } from "@/lib/videoOrganizer/history";
+import { getVideosByIds, getVideosForFolder, getVideoPermissionState, getVideoRelativePath, moveVideoToCategory } from "@/lib/videoOrganizer/media";
 import { UnsafeRestoreDestinationError } from "@/lib/videoOrganizer/move-contract";
 import { getAppPalette } from "@/lib/videoOrganizer/ui";
-import type { SortHistoryEntry } from "@/lib/videoOrganizer/types";
+import type { SortHistoryEntry, VideoCategory } from "@/lib/videoOrganizer/types";
 import { useThemeContext } from "@/lib/theme-provider";
 
 export default function SortScreen() {
@@ -22,6 +25,10 @@ export default function SortScreen() {
   const { colorScheme } = useThemeContext();
   const colors = getAppPalette(colorScheme === "dark");
   const [mode, setMode] = useState<ProcessingMode>("fast");
+  const [modelStatus, setModelStatus] = useState({ arabic: false, english: false });
+  const [downloadingLanguage, setDownloadingLanguage] = useState<"arabic" | "english" | null>(null);
+  const [modelDownloadProgress, setModelDownloadProgress] = useState(0);
+  const [modelError, setModelError] = useState("");
   const modeRef = useRef<ProcessingMode>("fast");
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
@@ -38,6 +45,32 @@ export default function SortScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [summary, setSummary] = useState("");
+
+  useEffect(() => {
+    if (Platform.OS === "android") void getAudioModelStatus().then(setModelStatus).catch(() => undefined);
+  }, []);
+
+  const installModel = async (language: "arabic" | "english") => {
+    if (downloadingLanguage) return;
+    setModelError("");
+    setDownloadingLanguage(language);
+    setModelDownloadProgress(0);
+    const timer = setInterval(() => {
+      void getAudioModelDownloadProgress(language).then((progress) => {
+        if (progress.totalBytes > 0) setModelDownloadProgress(Math.min(1, progress.bytesDownloaded / progress.totalBytes));
+      }).catch(() => undefined);
+    }, 700);
+    try {
+      await downloadAudioModel(language);
+      setModelStatus((status) => ({ ...status, [language]: true }));
+      setModelDownloadProgress(1);
+    } catch (caught) {
+      setModelError(caught instanceof Error ? caught.message : "تعذر تثبيت نموذج الكلام.");
+    } finally {
+      clearInterval(timer);
+      setDownloadingLanguage(null);
+    }
+  };
 
   const runSort = async () => {
     if (sortActiveRef.current) return;
@@ -73,19 +106,7 @@ export default function SortScreen() {
         setCurrentName(video.filename);
         try {
           const result = await analyzeVideoLocally(video, modeRef.current);
-          if (result.category) {
-            const moved = await moveVideoToCategory(video, result.category, async (pending) => {
-              entry.moved.push(pending);
-              await saveSortHistoryEntry(entry);
-            });
-            const pendingIndex = entry.moved.findIndex((item) => item.videoId === moved.videoId && item.state === "pending");
-            if (pendingIndex >= 0) entry.moved[pendingIndex] = moved;
-            entry.categories[result.category] = (entry.categories[result.category] ?? 0) + 1;
-            setMovedCount(entry.moved.filter((item) => item.state !== "pending").length);
-            await saveSortHistoryEntry(entry);
-          } else {
-            setSkippedCount((count) => count + 1);
-          }
+          if (!result.category) setSkippedCount((count) => count + 1);
         } catch (caught) {
           if (caught instanceof Error && caught.message.includes("سجل النقل")) throw caught;
           if (caught instanceof UnsafeRestoreDestinationError) unsafeRootSkipped += 1;
@@ -99,15 +120,71 @@ export default function SortScreen() {
         if (modeRef.current === "battery") await new Promise((resolve) => setTimeout(resolve, 220));
       }
 
+      const storedCandidates = await getStoredBatchCandidates();
+      const eligibleCandidates: VideoCandidate[] = storedCandidates
+        .filter((candidate) => isValidVideoCategory(candidate.category))
+        .map((candidate) => ({ ...candidate, category: candidate.category as VideoCategory }));
+      const { readyBatches, waiting } = buildCategoryBatches(eligibleCandidates, []);
+      const savedHistory = await readSortHistory();
+      const unresolvedMoveIds = new Set(
+        savedHistory.flatMap((history) => history.moved.filter((move) => move.state === "pending").map((move) => move.videoId)),
+      );
+      for (const [rawCategory, candidates] of Object.entries(readyBatches)) {
+        if (!candidates?.length) continue;
+        const category = rawCategory as VideoCategory;
+        const candidateIds = candidates.map((candidate) => candidate.videoId);
+        await updateStoredBatchState(candidateIds, "ready");
+        const batchVideos = await getVideosByIds(candidateIds);
+        const videosById = new Map(batchVideos.map((video) => [video.id, video]));
+        const missingIds = candidateIds.filter((videoId) => !videosById.has(videoId));
+        if (missingIds.length > 0) await updateStoredBatchState(missingIds, "stale");
+        if (batchVideos.some((video) => video.albumName !== folderName)) entry.folderName = "دفعة من عدة مجلدات";
+
+        for (const candidate of candidates) {
+          const video = videosById.get(candidate.videoId);
+          if (!video || unresolvedMoveIds.has(candidate.videoId)) continue;
+          setCurrentName(video.filename);
+          try {
+            const expectedPath = `Movies/فيديوهات_مرتبة - ${category}/`;
+            const currentPath = await getVideoRelativePath(video.id);
+            if (currentPath === expectedPath) {
+              await updateStoredBatchState([video.id], "moved");
+              continue;
+            }
+            const moved = await moveVideoToCategory(video, category, async (pending) => {
+              entry.moved.push(pending);
+              await saveSortHistoryEntry(entry);
+            });
+            const pendingIndex = entry.moved.findIndex((item) => item.videoId === moved.videoId && item.state === "pending");
+            if (pendingIndex >= 0) entry.moved[pendingIndex] = moved;
+            entry.categories[category] = (entry.categories[category] ?? 0) + 1;
+            await updateStoredBatchState([video.id], "moved");
+            setMovedCount(entry.moved.filter((item) => item.state !== "pending").length);
+            await saveSortHistoryEntry(entry);
+          } catch (caught) {
+            if (caught instanceof Error && caught.message.includes("سجل النقل")) throw caught;
+            if (caught instanceof UnsafeRestoreDestinationError) unsafeRootSkipped += 1;
+            if (caught instanceof Error && caught.message.includes("بيانات المحاولة")) {
+              setError("تعذر تأكيد حالة أحد الفيديوهات. أُبقيت تفاصيله في السجل لإعادة المحاولة؛ لا تحذف أي ملف يدوياً.");
+            }
+            setSkippedCount((count) => count + 1);
+          }
+        }
+      }
+      setMovedCount(entry.moved.filter((item) => item.state !== "pending").length);
+
       entry.cancelled = cancelRef.current;
       await saveSortHistoryEntry(entry);
       setWasCancelled(cancelRef.current);
       const rootNotice = unsafeRootSkipped > 0
         ? ` تُرك ${unsafeRootSkipped.toLocaleString("ar")} فيديو في جذر التخزين دون نقل؛ لأن Android لا يضمن استعادته إلى الجذر عند التراجع.`
         : "";
+      const waitingNotice = waiting.size > 0
+        ? ` بقي ${waiting.size.toLocaleString("ar")} فيديو مصنفاً في قائمة انتظار محلية؛ لن يُنشأ مجلد لفئة حتى تكتمل مجموعة من ${MINIMUM_BATCH_SIZE} فيديوهات.`
+        : "";
       setSummary(cancelRef.current
-        ? `أُوقفت العملية بعد الفيديو الحالي. يمكنك التراجع عن الفيديوهات التي نُقلت من السجل.${rootNotice}`
-        : `اكتملت المعالجة المحلية. العناصر غير الواضحة بقيت في مواقعها الأصلية.${rootNotice}`);
+        ? `أُوقفت العملية بعد الفيديو الحالي. يمكنك التراجع عن الفيديوهات التي نُقلت من السجل.${rootNotice}${waitingNotice}`
+        : `اكتملت المعالجة المحلية. العناصر غير الواضحة بقيت في مواقعها الأصلية.${rootNotice}${waitingNotice}`);
       setDone(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "تعذّر بدء الفرز.");
@@ -171,6 +248,36 @@ export default function SortScreen() {
             <Text numberOfLines={1} style={[styles.folderName, { color: colors.text }]}>{folderName}</Text>
           </View>
         </View>
+
+        {!started && Platform.OS === "android" && (
+          <View style={[styles.modelCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={styles.modelHeading}>
+              <MaterialCommunityIcons name="microphone-message" size={20} color={colors.primary} />
+              <View style={styles.modelCopy}>
+                <Text style={[styles.modelTitle, { color: colors.text }]}>تحليل الكلام دون إنترنت</Text>
+                <Text style={[styles.modelHint, { color: colors.muted }]}>اختياري — نزّل النموذج مرة واحدة، ثم يُحلّل أول ٢٠ ثانية على الجهاز.</Text>
+              </View>
+            </View>
+            <View style={styles.modelOptions}>
+              <Pressable disabled={!!downloadingLanguage || modelStatus.arabic} onPress={() => void installModel("arabic")} style={[styles.modelOption, { borderColor: colors.border }, (!!downloadingLanguage || modelStatus.arabic) && { opacity: 0.68 }]}>
+                <Text style={[styles.modelOptionText, { color: colors.text }]}>{modelStatus.arabic ? "العربية · جاهز" : downloadingLanguage === "arabic" ? "جارٍ التنزيل…" : "العربية · ٣٣٣ م.ب"}</Text>
+                {!modelStatus.arabic && downloadingLanguage !== "arabic" && <MaterialCommunityIcons name="download-outline" size={16} color={colors.primary} />}
+              </Pressable>
+              <Pressable disabled={!!downloadingLanguage || modelStatus.english} onPress={() => void installModel("english")} style={[styles.modelOption, { borderColor: colors.border }, (!!downloadingLanguage || modelStatus.english) && { opacity: 0.68 }]}>
+                <Text style={[styles.modelOptionText, { color: colors.text }]}>{modelStatus.english ? "الإنجليزية · جاهز" : downloadingLanguage === "english" ? "جارٍ التنزيل…" : "الإنجليزية · ٤١ م.ب"}</Text>
+                {!modelStatus.english && downloadingLanguage !== "english" && <MaterialCommunityIcons name="download-outline" size={16} color={colors.primary} />}
+              </Pressable>
+            </View>
+            {downloadingLanguage && (
+              <View style={styles.modelProgressBlock}>
+                <View style={[styles.track, { backgroundColor: colors.elevated }]}><View style={[styles.fill, { backgroundColor: colors.primary, width: `${Math.round(modelDownloadProgress * 100)}%` }]} /></View>
+                <Text style={[styles.modelHint, { color: colors.muted }]}>{Math.round(modelDownloadProgress * 100).toLocaleString("ar")}٪ — يستخدم الاتصال لتنزيل النموذج الرسمي فقط.</Text>
+              </View>
+            )}
+            {modelError ? <Text style={[styles.modelError, { color: colors.danger }]}>{modelError}</Text> : null}
+            <Text style={[styles.modelFooter, { color: colors.muted }]}>تُحلّل ملفات الفيديو محلياً ولا تُرفع؛ إن لم تثبّت نموذجاً يعمل الفرز بالنصوص المرئية فقط.</Text>
+          </View>
+        )}
 
         <View style={[styles.progressCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View style={styles.progressTop}>
@@ -259,7 +366,7 @@ export default function SortScreen() {
 
         <View style={[styles.footnote, { backgroundColor: colors.elevated, borderColor: colors.border }]}>
           <MaterialCommunityIcons name="shield-lock-outline" size={17} color={colors.primary} />
-          <Text style={[styles.footnoteText, { color: colors.muted }]}>تُحلل إطارات مؤقتة مشتقة من الفيديو فقط، ثم تُحذف. لا تُفحص الصور ولا يُحلل الصوت في هذه المرحلة.</Text>
+          <Text style={[styles.footnoteText, { color: colors.muted }]}>تُحلل إطارات الفيديو والصوت محلياً، ويُحفظ نص التحليل في Room على الجهاز. الصور لا تُفحص. الاتصال لا يُستخدم إلا عند اختيار تنزيل نموذج رسمي.</Text>
         </View>
       </ScrollView>
     </ScreenContainer>
@@ -278,6 +385,17 @@ const styles = StyleSheet.create({
   folderText: { flex: 1, alignItems: "flex-end", gap: 5 },
   smallLabel: { fontSize: 10, writingDirection: "rtl" },
   folderName: { fontSize: 14, fontWeight: "700", writingDirection: "rtl" },
+  modelCard: { borderWidth: 1, borderRadius: 20, padding: 15, gap: 12 },
+  modelHeading: { flexDirection: "row-reverse", alignItems: "flex-start", gap: 9 },
+  modelCopy: { flex: 1, alignItems: "flex-end", gap: 4 },
+  modelTitle: { fontSize: 14, fontWeight: "800", writingDirection: "rtl" },
+  modelHint: { fontSize: 10, lineHeight: 16, textAlign: "right", writingDirection: "rtl" },
+  modelOptions: { flexDirection: "row-reverse", gap: 8 },
+  modelOption: { flex: 1, minHeight: 43, borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, flexDirection: "row-reverse", alignItems: "center", justifyContent: "center", gap: 5 },
+  modelOptionText: { fontSize: 10, fontWeight: "700", writingDirection: "rtl" },
+  modelProgressBlock: { gap: 6 },
+  modelFooter: { fontSize: 9, lineHeight: 15, textAlign: "right", writingDirection: "rtl" },
+  modelError: { fontSize: 10, lineHeight: 16, textAlign: "right", writingDirection: "rtl" },
   progressCard: { borderWidth: 1, borderRadius: 22, padding: 18, gap: 15 },
   progressTop: { flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between" },
   statBox: { alignItems: "flex-end", gap: 4 },

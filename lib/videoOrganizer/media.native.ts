@@ -98,18 +98,50 @@ export async function getVideosForFolder(folderId: string): Promise<VideoAsset[]
   for (const asset of videos) {
     if (folderId === "video-root" && asset.albumId) continue;
     if (folderId !== "video-root" && asset.albumId !== folderId) continue;
+    const metadata = await getVideoFileMetadata(asset.uri);
     result.push({
       id: asset.id,
       filename: asset.filename,
       uri: asset.uri,
       mediaType: "video",
       durationSeconds: asset.duration,
-      fileSizeBytes: (await getVideoFileSize(asset.uri)) ?? 0,
+      fileSizeBytes: metadata.fileSizeBytes ?? 0,
+      modifiedTimeMs: metadata.modifiedTimeMs,
       albumId: asset.albumId ?? null,
       albumName: asset.albumId ? namesById.get(asset.albumId) ?? "مجلد فيديو" : "فيديوهات أخرى",
     });
   }
   return result;
+}
+
+export async function getVideosByIds(videoIds: string[]): Promise<VideoAsset[]> {
+  if (Platform.OS !== "android" || Number(Platform.Version) < 33 || videoIds.length === 0) return [];
+  const requested = new Set(videoIds);
+  const nativeAssets = await getAllVideoAssets();
+  const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
+  const namesById = new Map(albums.map((album) => [album.id, album.title]));
+  const matches = nativeAssets.filter((asset) => requested.has(asset.id) && isVideoMediaType(asset.mediaType));
+  const result: VideoAsset[] = [];
+  for (const asset of matches) {
+    const metadata = await getVideoFileMetadata(asset.uri);
+    result.push({
+      id: asset.id,
+      filename: asset.filename,
+      uri: asset.uri,
+      mediaType: "video",
+      durationSeconds: asset.duration,
+      fileSizeBytes: metadata.fileSizeBytes ?? 0,
+      modifiedTimeMs: metadata.modifiedTimeMs,
+      albumId: asset.albumId ?? null,
+      albumName: asset.albumId ? namesById.get(asset.albumId) ?? "مجلد فيديو" : "فيديوهات أخرى",
+    });
+  }
+  return result;
+}
+
+export async function getVideoRelativePath(videoId: string): Promise<string> {
+  if (Platform.OS !== "android" || Number(Platform.Version) < 33) throw new Error("يتطلب فحص مسار الفيديو Android 13 أو أحدث.");
+  return (await nativeMover().getVideoSnapshot(videoId)).relativePath;
 }
 
 export async function moveVideoToCategory(
@@ -225,5 +257,20 @@ async function getVideoFileSize(uri: string): Promise<number | null> {
     return file.size;
   } catch {
     return null;
+  }
+}
+
+async function getVideoFileMetadata(uri: string): Promise<{ fileSizeBytes: number | null; modifiedTimeMs: number }> {
+  try {
+    const file = await FileSystem.getInfoAsync(uri);
+    const fileSizeBytes = file.exists && "size" in file && typeof file.size === "number" && Number.isSafeInteger(file.size) && file.size >= 0
+      ? file.size
+      : null;
+    const modifiedTimeMs = file.exists && "modificationTime" in file && typeof file.modificationTime === "number" && Number.isFinite(file.modificationTime)
+      ? Math.round(file.modificationTime * 1000)
+      : 0;
+    return { fileSizeBytes, modifiedTimeMs };
+  } catch {
+    return { fileSizeBytes: null, modifiedTimeMs: 0 };
   }
 }

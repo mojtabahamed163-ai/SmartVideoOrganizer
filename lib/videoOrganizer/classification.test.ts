@@ -15,10 +15,21 @@ describe("local video-only organizer rules", () => {
     expect(result.category).toBe("تطوير الذات ونصائح");
   });
 
+  it("uses spoken words alongside visible OCR text", () => {
+    const result = classifyVideoContent("", 32, "this smartphone review explains the camera");
+    expect(result.category).toBe("تكنولوجيا وأجهزة ذكية");
+    expect(result.speechText).toContain("smartphone");
+  });
+
+  it("keeps advice priority when it appears in the transcript", () => {
+    const result = classifyVideoContent("movie episode", 32, "advice: learn from life and keep your goal");
+    expect(result.category).toBe("تطوير الذات ونصائح");
+  });
+
   it("classifies only above the strict 95 percent static-frame threshold", () => {
     expect(classifyVideoContent("", 96).category).toBe("خلفيات وموسيقى");
     expect(classifyVideoContent("", 95).category).toBe(null);
-    expect(classifyVideoContent("smartphone review", 96).category).toBe("خلفيات وموسيقى");
+    expect(classifyVideoContent("smartphone review", 96).category).toBe("تكنولوجيا وأجهزة ذكية");
     expect(classifyVideoContent("نصيحة عن الهاتف", 96).category).toBe("تطوير الذات ونصائح");
   });
 

@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.videoaudio'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.videoaudio"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  implementation 'com.alphacephei:vosk-android:0.3.75'
+  implementation 'androidx.room:room-runtime:2.7.2'
+  annotationProcessor 'androidx.room:room-compiler:2.7.2'
+}
