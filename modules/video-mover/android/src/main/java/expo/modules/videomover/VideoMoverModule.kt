@@ -3,6 +3,7 @@ package expo.modules.videomover
 import android.app.Activity
 import android.content.ContentUris
 import android.content.ContentValues
+import android.content.pm.PackageManager
 import android.provider.MediaStore
 import android.net.Uri
 import android.os.Build
@@ -18,6 +19,10 @@ class VideoMoverModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("VideoMover")
+
+    AsyncFunction("getVideoAssets") { relativePath: String?, videoIds: List<String>? ->
+      queryVideoAssets(relativePath, videoIds)
+    }
 
     AsyncFunction("getVideoSnapshot") { id: String ->
       querySnapshot(uriForId(id))?.toMap() ?: throw IllegalStateException("لم يعد صف الفيديو موجوداً في MediaStore.")
@@ -119,6 +124,89 @@ class VideoMoverModule : Module() {
     val numericId = id.toLongOrNull() ?: throw IllegalArgumentException("معرف MediaStore غير صالح.")
     if (numericId <= 0 || numericId.toString() != id) throw IllegalArgumentException("يجب أن يكون معرف MediaStore رقماً موجباً موحداً.")
     return ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, numericId)
+  }
+
+  private fun queryVideoAssets(relativePath: String?, videoIds: List<String>?): List<Map<String, Any>> {
+    val context = appContext.reactContext ?: throw IllegalStateException("تعذر الوصول إلى سياق التطبيق لقراءة الفيديوهات.")
+    val permission = if (Build.VERSION.SDK_INT >= 33) {
+      "android.permission.READ_MEDIA_VIDEO"
+    } else {
+      "android.permission.READ_EXTERNAL_STORAGE"
+    }
+    if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+      throw SecurityException("لم يمنح إذن قراءة الفيديو؛ لم يُفحص أي ملف.")
+    }
+    if (videoIds != null && videoIds.isEmpty()) return emptyList()
+
+    val selectionParts = mutableListOf<String>()
+    val selectionArgs = mutableListOf<String>()
+    if (relativePath != null) {
+      val pathColumn = MediaStore.MediaColumns.RELATIVE_PATH
+      if (relativePath.isEmpty()) {
+        selectionParts.add("($pathColumn = ? OR $pathColumn IS NULL)")
+      } else {
+        selectionParts.add("$pathColumn = ?")
+      }
+      selectionArgs.add(relativePath)
+    }
+    if (videoIds != null) {
+      val numericIds = videoIds.map { id ->
+        val numericId = id.toLongOrNull()
+        if (numericId == null || numericId <= 0 || numericId.toString() != id) {
+          throw IllegalArgumentException("معرف فيديو غير صالح في استعلام MediaStore.")
+        }
+        id
+      }
+      selectionParts.add("${MediaStore.MediaColumns._ID} IN (${numericIds.joinToString(",") { "?" }})")
+      selectionArgs.addAll(numericIds)
+    }
+
+    val projection = arrayOf(
+      MediaStore.MediaColumns._ID,
+      MediaStore.MediaColumns.DISPLAY_NAME,
+      MediaStore.MediaColumns.SIZE,
+      MediaStore.MediaColumns.RELATIVE_PATH,
+      MediaStore.MediaColumns.MIME_TYPE,
+      MediaStore.Video.Media.DURATION,
+      MediaStore.MediaColumns.DATE_MODIFIED,
+    )
+    val resolver = context.contentResolver
+    val cursor = resolver.query(
+      MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+      projection,
+      selectionParts.takeIf { it.isNotEmpty() }?.joinToString(" AND "),
+      selectionArgs.toTypedArray().takeIf { it.isNotEmpty() },
+      "${MediaStore.Video.Media.DATE_ADDED} DESC",
+    ) ?: throw IllegalStateException("تعذر فتح فهرس الفيديو في MediaStore.")
+
+    return cursor.use { rows ->
+      val results = mutableListOf<Map<String, Any>>()
+      while (rows.moveToNext()) {
+        val mime = rows.getString(rows.getColumnIndexOrThrow(MediaStore.MediaColumns.MIME_TYPE)) ?: ""
+        if (!mime.startsWith("video/")) continue
+
+        val id = rows.getLong(rows.getColumnIndexOrThrow(MediaStore.MediaColumns._ID))
+        val relative = rows.getString(rows.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)) ?: ""
+        val name = relative.trimEnd('/').substringAfterLast('/').ifBlank { "فيديوهات أخرى" }
+        val size = rows.getLong(rows.getColumnIndexOrThrow(MediaStore.MediaColumns.SIZE)).coerceAtLeast(0L)
+        val durationMs = rows.getLong(rows.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)).coerceAtLeast(0L)
+        val modifiedSeconds = rows.getLong(rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DATE_MODIFIED)).coerceAtLeast(0L)
+        results.add(
+          mapOf(
+            "id" to id.toString(),
+            "filename" to (rows.getString(rows.getColumnIndexOrThrow(MediaStore.MediaColumns.DISPLAY_NAME)) ?: ""),
+            "uri" to ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString(),
+            "mediaType" to "video",
+            "durationSeconds" to (durationMs / 1000.0),
+            "fileSizeBytes" to size.toDouble(),
+            "modifiedTimeMs" to (modifiedSeconds * 1000.0),
+            "relativePath" to relative,
+            "albumName" to name,
+          ),
+        )
+      }
+      results
+    }
   }
 
   private fun validateDestination(path: String, destinationKind: String) {

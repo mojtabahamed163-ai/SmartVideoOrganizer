@@ -31,8 +31,9 @@ export default function HomeScreen() {
       setPermission(state);
       if (state.granted) setFolders(await listVideoFolders());
       else setFolders([]);
-    } catch {
-      setError("تعذّر قراءة مكتبة الفيديو. لم يتم فحص أي صورة.");
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      setError(`تعذّر قراءة مكتبة الفيديو. لم يتم فحص أي صورة. التفاصيل: ${detail}`);
       setFolders([]);
     } finally {
       setLoading(false);
@@ -52,8 +53,9 @@ export default function HomeScreen() {
       const granted = await requestVideoPermission();
       if (granted) await refresh();
       else setError("لم يتم منح إذن الفيديو. يمكنك تفعيله لاحقاً من إعدادات الجهاز.");
-    } catch {
-      setError("تعذّر طلب إذن الفيديو على هذا الجهاز.");
+    } catch (cause) {
+      const detail = cause instanceof Error ? cause.message : String(cause);
+      setError(`تعذّر طلب إذن الفيديو على هذا الجهاز. التفاصيل: ${detail}`);
     } finally {
       setRequesting(false);
     }

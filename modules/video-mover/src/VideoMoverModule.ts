@@ -8,7 +8,20 @@ export type MediaStoreSnapshot = {
   mediaType: "video";
 };
 
+export type NativeVideoAsset = {
+  id: string;
+  filename: string;
+  uri: string;
+  mediaType: "video";
+  durationSeconds: number;
+  fileSizeBytes: number;
+  modifiedTimeMs: number;
+  relativePath: string;
+  albumName: string;
+};
+
 export type VideoMoverNativeModule = {
+  getVideoAssets(relativePath: string | null, videoIds: string[] | null): Promise<NativeVideoAsset[]>;
   getVideoSnapshot(id: string): Promise<MediaStoreSnapshot>;
   moveVideo(
     id: string,

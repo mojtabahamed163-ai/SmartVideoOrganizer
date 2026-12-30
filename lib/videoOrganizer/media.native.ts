@@ -1,4 +1,3 @@
-import * as FileSystem from "expo-file-system/legacy";
 import * as MediaLibrary from "expo-media-library/legacy";
 import { Platform } from "react-native";
 import { getVideoMoverModule } from "../../modules/video-mover/src/VideoMoverModule";
@@ -21,7 +20,20 @@ type MediaStoreSnapshot = {
   mediaType: "video";
 };
 
+type NativeVideoAsset = {
+  id: string;
+  filename: string;
+  uri: string;
+  mediaType: "video";
+  durationSeconds: number;
+  fileSizeBytes: number;
+  modifiedTimeMs: number;
+  relativePath: string;
+  albumName: string;
+};
+
 type NativeVideoMover = {
+  getVideoAssets(relativePath: string | null, videoIds: string[] | null): Promise<NativeVideoAsset[]>;
   getVideoSnapshot(id: string): Promise<MediaStoreSnapshot>;
   moveVideo(
     id: string,
@@ -32,7 +44,6 @@ type NativeVideoMover = {
   ): Promise<MediaStoreSnapshot>;
 };
 
-const PAGE_SIZE = 200;
 export interface VideoPermissionState {
   granted: boolean;
   canAskAgain: boolean;
@@ -60,18 +71,15 @@ export async function requestVideoPermission(): Promise<boolean> {
 
 export async function listVideoFolders(): Promise<VideoFolder[]> {
   if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) return [];
-  const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
-  const namesById = new Map(albums.map((album) => [album.id, album.title]));
-  const assets = await getAllVideoAssets();
+  const assets = await nativeMover().getVideoAssets(null, null);
   const grouped = new Map<string, { name: string; count: number; totalSizeBytes: number; sizeComplete: boolean }>();
 
   for (const asset of assets) {
     if (!isVideoMediaType(asset.mediaType)) continue;
-    const id = asset.albumId ?? "video-root";
-    const name = namesById.get(id) ?? (id === "video-root" ? "فيديوهات أخرى" : "مجلد فيديو");
-    const fileSizeBytes = await getVideoFileSize(asset.uri);
+    const id = asset.relativePath || "video-root";
+    const name = asset.albumName || "فيديوهات أخرى";
     const current = grouped.get(id) ?? { name, count: 0, totalSizeBytes: 0, sizeComplete: true };
-    const size = addVideoFileSize(current, fileSizeBytes);
+    const size = addVideoFileSize(current, asset.fileSizeBytes);
     grouped.set(id, { name: current.name, count: current.count + 1, ...size });
   }
 
@@ -89,54 +97,15 @@ export async function listVideoFolders(): Promise<VideoFolder[]> {
 
 export async function getVideosForFolder(folderId: string): Promise<VideoAsset[]> {
   if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) return [];
-  const nativeAssets = await getAllVideoAssets(folderId === "video-root" ? undefined : folderId);
-  const videos = nativeAssets.filter((asset) => isVideoMediaType(asset.mediaType));
-  const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
-  const namesById = new Map(albums.map((album) => [album.id, album.title]));
-  const result: VideoAsset[] = [];
-
-  for (const asset of videos) {
-    if (folderId === "video-root" && asset.albumId) continue;
-    if (folderId !== "video-root" && asset.albumId !== folderId) continue;
-    const metadata = await getVideoFileMetadata(asset.uri);
-    result.push({
-      id: asset.id,
-      filename: asset.filename,
-      uri: asset.uri,
-      mediaType: "video",
-      durationSeconds: asset.duration,
-      fileSizeBytes: metadata.fileSizeBytes ?? 0,
-      modifiedTimeMs: metadata.modifiedTimeMs,
-      albumId: asset.albumId ?? null,
-      albumName: asset.albumId ? namesById.get(asset.albumId) ?? "مجلد فيديو" : "فيديوهات أخرى",
-    });
-  }
-  return result;
+  const relativePath = folderId === "video-root" ? "" : folderId;
+  const assets = await nativeMover().getVideoAssets(relativePath, null);
+  return assets.filter((asset) => isVideoMediaType(asset.mediaType)).map(toVideoAsset);
 }
 
 export async function getVideosByIds(videoIds: string[]): Promise<VideoAsset[]> {
   if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version) || videoIds.length === 0) return [];
-  const requested = new Set(videoIds);
-  const nativeAssets = await getAllVideoAssets();
-  const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
-  const namesById = new Map(albums.map((album) => [album.id, album.title]));
-  const matches = nativeAssets.filter((asset) => requested.has(asset.id) && isVideoMediaType(asset.mediaType));
-  const result: VideoAsset[] = [];
-  for (const asset of matches) {
-    const metadata = await getVideoFileMetadata(asset.uri);
-    result.push({
-      id: asset.id,
-      filename: asset.filename,
-      uri: asset.uri,
-      mediaType: "video",
-      durationSeconds: asset.duration,
-      fileSizeBytes: metadata.fileSizeBytes ?? 0,
-      modifiedTimeMs: metadata.modifiedTimeMs,
-      albumId: asset.albumId ?? null,
-      albumName: asset.albumId ? namesById.get(asset.albumId) ?? "مجلد فيديو" : "فيديوهات أخرى",
-    });
-  }
-  return result;
+  const assets = await nativeMover().getVideoAssets(null, videoIds);
+  return assets.filter((asset) => isVideoMediaType(asset.mediaType)).map(toVideoAsset);
 }
 
 export async function getVideoRelativePath(videoId: string): Promise<string> {
@@ -234,49 +203,16 @@ export async function undoMovedVideo(moved: MovedVideo): Promise<void> {
   assertExactVideoSnapshot(result, { id: moved.videoId, fileSizeBytes: moved.fileSizeBytes, relativePath: moved.fromRelativePath });
 }
 
-async function getAllVideoAssets(albumId?: string): Promise<MediaLibrary.Asset[]> {
-  const all: MediaLibrary.Asset[] = [];
-  let after: string | undefined;
-  let hasNextPage = true;
-  while (hasNextPage) {
-    const page = await MediaLibrary.getAssetsAsync({
-      first: PAGE_SIZE,
-      after,
-      album: albumId,
-      mediaType: MediaLibrary.MediaType.video,
-      sortBy: [MediaLibrary.SortBy.creationTime],
-      resolveWithFullInfo: false,
-    });
-    all.push(...page.assets.filter((asset) => isVideoMediaType(asset.mediaType)));
-    after = page.endCursor;
-    hasNextPage = page.hasNextPage;
-  }
-  return all;
-}
-
-async function getVideoFileSize(uri: string): Promise<number | null> {
-  try {
-    const file = await FileSystem.getInfoAsync(uri);
-    if (!file.exists || !("size" in file) || typeof file.size !== "number" || !Number.isSafeInteger(file.size) || file.size < 0) {
-      return null;
-    }
-    return file.size;
-  } catch {
-    return null;
-  }
-}
-
-async function getVideoFileMetadata(uri: string): Promise<{ fileSizeBytes: number | null; modifiedTimeMs: number }> {
-  try {
-    const file = await FileSystem.getInfoAsync(uri);
-    const fileSizeBytes = file.exists && "size" in file && typeof file.size === "number" && Number.isSafeInteger(file.size) && file.size >= 0
-      ? file.size
-      : null;
-    const modifiedTimeMs = file.exists && "modificationTime" in file && typeof file.modificationTime === "number" && Number.isFinite(file.modificationTime)
-      ? Math.round(file.modificationTime * 1000)
-      : 0;
-    return { fileSizeBytes, modifiedTimeMs };
-  } catch {
-    return { fileSizeBytes: null, modifiedTimeMs: 0 };
-  }
+function toVideoAsset(asset: NativeVideoAsset): VideoAsset {
+  return {
+    id: asset.id,
+    filename: asset.filename,
+    uri: asset.uri,
+    mediaType: "video",
+    durationSeconds: asset.durationSeconds,
+    fileSizeBytes: asset.fileSizeBytes,
+    modifiedTimeMs: asset.modifiedTimeMs,
+    albumId: asset.relativePath || null,
+    albumName: asset.albumName,
+  };
 }
