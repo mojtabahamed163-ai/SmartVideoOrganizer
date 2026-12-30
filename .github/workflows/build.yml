@@ -43,7 +43,7 @@ jobs:
       - name: Install supported Android SDK packages
         run: |
           yes | sdkmanager --licenses
-          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006" --channel=3
+          sdkmanager "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006" --channel=3
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
