@@ -3,11 +3,11 @@ import type { MovedVideo, VideoAsset, VideoFolder } from "./types";
 export interface VideoPermissionState {
   granted: boolean;
   canAskAgain: boolean;
-  videoOnlySupported: boolean;
+  librarySupported: boolean;
 }
 
 export async function getVideoPermissionState(): Promise<VideoPermissionState> {
-  return { granted: false, canAskAgain: false, videoOnlySupported: false };
+  return { granted: false, canAskAgain: false, librarySupported: false };
 }
 
 export async function requestVideoPermission(): Promise<boolean> {

@@ -6,6 +6,7 @@ import { useRouter } from "expo-router";
 import { ScreenContainer } from "@/components/screen-container";
 import { getVideoPermissionState, listVideoFolders, requestVideoPermission, type VideoPermissionState } from "@/lib/videoOrganizer/media";
 import { formatBytes, getAppPalette } from "@/lib/videoOrganizer/ui";
+import { getAndroidMediaPermissionMode } from "@/lib/videoOrganizer/android-media-compat";
 import type { VideoFolder } from "@/lib/videoOrganizer/types";
 import { useThemeContext } from "@/lib/theme-provider";
 
@@ -14,7 +15,7 @@ export default function HomeScreen() {
   const { colorScheme, setColorScheme } = useThemeContext();
   const dark = colorScheme === "dark";
   const colors = getAppPalette(dark);
-  const [permission, setPermission] = useState<VideoPermissionState>({ granted: false, canAskAgain: true, videoOnlySupported: true });
+  const [permission, setPermission] = useState<VideoPermissionState>({ granted: false, canAskAgain: true, librarySupported: true });
   const [folders, setFolders] = useState<VideoFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -85,7 +86,7 @@ export default function HomeScreen() {
           <View style={[styles.heroOrb, { backgroundColor: colors.softAccent }]} />
           <Text style={[styles.heroKicker, { color: colors.primary }]}>مكتبتك، على جهازك</Text>
           <Text style={[styles.heroTitle, { color: colors.text }]}>رتّب الفيديوهات{ "\n" }واترك الصور خارج النطاق.</Text>
-          <Text style={[styles.heroBody, { color: colors.muted }]}>يُفهرس التطبيق الفيديو فقط. لا يطلب إذن الصور ولا يرسل ملفاتك إلى السحابة.</Text>
+          <Text style={[styles.heroBody, { color: colors.muted }]}>يُفهرس التطبيق الفيديو فقط ولا يرسل ملفاتك للسحابة. في Android 12 يشمل إذن النظام الوسائط المشتركة، لكن التطبيق يستعلم عن الفيديوهات فقط.</Text>
           <View style={styles.privacyRow}>
             <View style={[styles.privacyPill, { backgroundColor: colors.softAccent }]}>
               <MaterialCommunityIcons name="shield-lock-outline" size={15} color={colors.primary} />
@@ -114,17 +115,17 @@ export default function HomeScreen() {
             <ActivityIndicator color={colors.primary} />
             <Text style={[styles.stateBody, { color: colors.muted, marginTop: 12 }]}>جارٍ التحقق من إذن الفيديو...</Text>
           </View>
-        ) : !permission.videoOnlySupported ? (
+        ) : !permission.librarySupported ? (
           <View style={[styles.stateCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={[styles.stateIcon, { backgroundColor: colors.softAccent }]}><MaterialCommunityIcons name="shield-alert-outline" size={26} color={colors.primary} /></View>
-            <Text style={[styles.stateTitle, { color: colors.text }]}>يتطلب Android 13 أو أحدث</Text>
-            <Text style={[styles.stateBody, { color: colors.muted }]}>لضمان طلب إذن فيديو فقط على مستوى النظام، لا نفهرس مكتبة الأجهزة التي لا تدعم الإذن الدقيق للفيديو.</Text>
+            <Text style={[styles.stateTitle, { color: colors.text }]}>يتطلب Android 11 أو أحدث</Text>
+            <Text style={[styles.stateBody, { color: colors.muted }]}>الإصدارات الأقدم لا تدعم طريقة النقل الآمن المستخدمة. التطبيق يفهرس الفيديوهات فقط.</Text>
           </View>
         ) : !permission.granted ? (
           <View style={[styles.stateCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={[styles.stateIcon, { backgroundColor: colors.softAccent }]}><MaterialCommunityIcons name="movie-open-check-outline" size={26} color={colors.primary} /></View>
             <Text style={[styles.stateTitle, { color: colors.text }]}>اسمح بالوصول إلى الفيديو فقط</Text>
-            <Text style={[styles.stateBody, { color: colors.muted }]}>سيطلب Android إذن الفيديو. لا نطلب إذن الصور ولا الإذن الشامل للملفات.</Text>
+            <Text style={[styles.stateBody, { color: colors.muted }]}>{getAndroidMediaPermissionMode(Platform.Version) === "legacy-shared-media" ? "على Android 12، إذن النظام يشمل الوسائط المشتركة لأن إذن الفيديو المنفصل غير متاح؛ التطبيق يستعلم عن الفيديوهات فقط ولا يفهرس الصور." : "سيطلب Android إذن الفيديو فقط. لا يطلب التطبيق الإذن الشامل لكل الملفات."}</Text>
             <Pressable disabled={requesting || !permission.canAskAgain} onPress={() => void onGrantPermission()} style={[styles.primaryButton, { backgroundColor: colors.primary, opacity: requesting ? 0.7 : 1 }]}>
               {requesting ? <ActivityIndicator color={colors.primaryText} /> : <MaterialCommunityIcons name="shield-check-outline" size={18} color={colors.primaryText} />}
               <Text style={[styles.primaryButtonText, { color: colors.primaryText }]}>{requesting ? "جارٍ طلب الإذن..." : permission.canAskAgain ? "منح إذن الفيديو" : "فعّل إذن الفيديو من الإعدادات"}</Text>

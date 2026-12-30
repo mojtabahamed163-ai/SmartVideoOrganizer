@@ -10,6 +10,7 @@ import { moveAfterPersistingIntent } from "./move-intent";
 import { choosePendingMoveRecovery } from "./pending-move-contract";
 import { chooseUndoAction } from "./undo-contract";
 import { addVideoFileSize } from "./video-folder-size";
+import { isAndroidMediaLibrarySupported } from "./android-media-compat";
 import type { MovedVideo, VideoAsset, VideoFolder } from "./types";
 
 type MediaStoreSnapshot = {
@@ -35,7 +36,7 @@ const PAGE_SIZE = 200;
 export interface VideoPermissionState {
   granted: boolean;
   canAskAgain: boolean;
-  videoOnlySupported: boolean;
+  librarySupported: boolean;
 }
 
 function nativeMover(): NativeVideoMover {
@@ -44,21 +45,21 @@ function nativeMover(): NativeVideoMover {
 }
 
 export async function getVideoPermissionState(): Promise<VideoPermissionState> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) {
-    return { granted: false, canAskAgain: false, videoOnlySupported: false };
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) {
+    return { granted: false, canAskAgain: false, librarySupported: false };
   }
   const permission = await MediaLibrary.getPermissionsAsync(false, ["video"]);
-  return { granted: permission.granted, canAskAgain: permission.canAskAgain, videoOnlySupported: true };
+  return { granted: permission.granted, canAskAgain: permission.canAskAgain, librarySupported: true };
 }
 
 export async function requestVideoPermission(): Promise<boolean> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) return false;
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) return false;
   const permission = await MediaLibrary.requestPermissionsAsync(false, ["video"]);
   return permission.granted;
 }
 
 export async function listVideoFolders(): Promise<VideoFolder[]> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) return [];
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) return [];
   const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
   const namesById = new Map(albums.map((album) => [album.id, album.title]));
   const assets = await getAllVideoAssets();
@@ -87,7 +88,7 @@ export async function listVideoFolders(): Promise<VideoFolder[]> {
 }
 
 export async function getVideosForFolder(folderId: string): Promise<VideoAsset[]> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) return [];
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) return [];
   const nativeAssets = await getAllVideoAssets(folderId === "video-root" ? undefined : folderId);
   const videos = nativeAssets.filter((asset) => isVideoMediaType(asset.mediaType));
   const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
@@ -114,7 +115,7 @@ export async function getVideosForFolder(folderId: string): Promise<VideoAsset[]
 }
 
 export async function getVideosByIds(videoIds: string[]): Promise<VideoAsset[]> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33 || videoIds.length === 0) return [];
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version) || videoIds.length === 0) return [];
   const requested = new Set(videoIds);
   const nativeAssets = await getAllVideoAssets();
   const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
@@ -139,7 +140,7 @@ export async function getVideosByIds(videoIds: string[]): Promise<VideoAsset[]> 
 }
 
 export async function getVideoRelativePath(videoId: string): Promise<string> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) throw new Error("يتطلب فحص مسار الفيديو Android 13 أو أحدث.");
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) throw new Error("يتطلب فحص مسار الفيديو Android 11 أو أحدث.");
   return (await nativeMover().getVideoSnapshot(videoId)).relativePath;
 }
 
@@ -148,7 +149,7 @@ export async function moveVideoToCategory(
   category: string,
   onPrepared: (pending: MovedVideo) => Promise<void>,
 ): Promise<MovedVideo> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) throw new Error("يتطلب النقل الآمن Android 13 أو أحدث.");
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) throw new Error("يتطلب النقل الآمن Android 11 أو أحدث.");
   if (video.mediaType !== "video") throw new Error("تم رفض أصل غير فيديو.");
 
   const snapshot = await nativeMover().getVideoSnapshot(video.id);
@@ -182,7 +183,7 @@ export async function moveVideoToCategory(
 }
 
 export async function resolvePendingVideoMove(pending: MovedVideo): Promise<MovedVideo> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) throw new Error("يتطلب استئناف النقل Android 13 أو أحدث.");
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) throw new Error("يتطلب استئناف النقل Android 11 أو أحدث.");
   if (pending.state !== "pending") throw new Error("هذه الحركة ليست نية معلقة.");
   if (!Number.isSafeInteger(pending.fileSizeBytes) || pending.fileSizeBytes <= 0) {
     throw new Error("حجم الفيديو المسجل غير صالح؛ بقيت النية دون تغيير.");
@@ -220,7 +221,7 @@ export async function resolvePendingVideoMove(pending: MovedVideo): Promise<Move
 }
 
 export async function undoMovedVideo(moved: MovedVideo): Promise<void> {
-  if (Platform.OS !== "android" || Number(Platform.Version) < 33) throw new Error("يتطلب التراجع Android 13 أو أحدث.");
+  if (!isAndroidMediaLibrarySupported(Platform.OS, Platform.Version)) throw new Error("يتطلب التراجع Android 11 أو أحدث.");
   if (typeof moved.fromRelativePath !== "string" || !moved.toRelativePath || !Number.isSafeInteger(moved.fileSizeBytes) || moved.fileSizeBytes <= 0) {
     throw new Error("بيانات المسار أو الحجم غير متوفرة في سجل قديم؛ لم يُجر أي تعديل.");
   }

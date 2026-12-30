@@ -91,7 +91,6 @@ const config: ExpoConfig & { logoUrl: string } = {
       "android.permission.READ_MEDIA_IMAGES",
       "android.permission.READ_MEDIA_AUDIO",
       "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-      "android.permission.READ_EXTERNAL_STORAGE",
       "android.permission.WRITE_EXTERNAL_STORAGE",
       "android.permission.MANAGE_EXTERNAL_STORAGE",
       "android.permission.RECORD_AUDIO",
@@ -162,6 +161,7 @@ const config: ExpoConfig & { logoUrl: string } = {
     ],
     "./plugins/with-remove-legacy-storage",
     "./plugins/with-remove-debug-alert-window",
+    "./plugins/with-android-12-video-permission",
   ],
   experiments: {
     typedRoutes: true,

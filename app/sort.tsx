@@ -124,7 +124,7 @@ export default function SortScreen() {
     try {
       if (Platform.OS !== "android") throw new Error("افتح التطبيق على Android لفرز فيديوهات الجهاز. معاينة الويب لا تملك صلاحية الوصول إلى الملفات.");
       const permission = await getVideoPermissionState();
-      if (!permission.granted) throw new Error("إذن الفيديو غير متاح. ارجع إلى المكتبة وامنح إذن الفيديو فقط.");
+      if (!permission.granted) throw new Error("إذن الوصول إلى الوسائط غير متاح. ارجع إلى المكتبة وامنح الإذن المطلوب؛ التطبيق يعالج الفيديوهات فقط.");
       const videos = await getVideosForFolder(folderId);
       setTotal(videos.length);
       if (videos.length === 0) {

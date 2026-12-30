@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { moveAfterPersistingIntent } from "./move-intent";
 import { chooseUndoAction } from "./undo-contract";
+import { getAndroidMediaPermissionMode, isAndroidMediaLibrarySupported } from "./android-media-compat";
 import type { MovedVideo } from "./types";
 
 const moved: MovedVideo = {
@@ -14,6 +15,26 @@ const moved: MovedVideo = {
   fileSizeBytes: 3_000_000_001,
   state: "pending",
 };
+
+describe("Android media library compatibility", () => {
+  it.each([30, 31, 32, 33, 35])("supports safe video library operations at Android API %i", (apiLevel) => {
+    expect(isAndroidMediaLibrarySupported("android", apiLevel)).toBe(true);
+  });
+
+  it("supports Android 12 (API 31) with the legacy media permission scope", () => {
+    expect(getAndroidMediaPermissionMode(31)).toBe("legacy-shared-media");
+  });
+
+  it("uses video-only permission from Android 13 (API 33)", () => {
+    expect(getAndroidMediaPermissionMode(33)).toBe("video-only");
+  });
+
+  it("rejects platforms below the safe MediaStore move API", () => {
+    expect(isAndroidMediaLibrarySupported("android", 29)).toBe(false);
+    expect(isAndroidMediaLibrarySupported("ios", 35)).toBe(false);
+    expect(isAndroidMediaLibrarySupported("web", 35)).toBe(false);
+  });
+});
 
 describe("Undo move reconciliation", () => {
   it("treats a pending move still at its exact source path as already restored", () => {
