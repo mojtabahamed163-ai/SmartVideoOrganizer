@@ -99,6 +99,7 @@ const config: ExpoConfig & { logoUrl: string } = {
       "android.permission.MODIFY_AUDIO_SETTINGS",
       "android.permission.POST_NOTIFICATIONS",
       "android.permission.SYSTEM_ALERT_WINDOW",
+      "android.permission.READ_APP_BADGE",
       "android.permission.FOREGROUND_SERVICE",
       "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
       "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
