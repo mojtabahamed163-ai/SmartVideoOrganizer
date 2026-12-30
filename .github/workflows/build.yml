@@ -1,0 +1,161 @@
+name: Android APK and checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks-and-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.12.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android command-line tools
+        uses: android-actions/setup-android@v3
+
+      - name: Install supported Android SDK packages
+        run: |
+          yes | sdkmanager --licenses
+          sdkmanager "platform-tools" "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Type-check
+        run: pnpm check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Generate Android project
+        run: CI=1 pnpm exec expo prebuild --platform android --clean
+
+      - name: Enforce video-only permission allowlist in Manifest
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          manifest = ET.parse("android/app/src/main/AndroidManifest.xml").getroot()
+          ns = "{http://schemas.android.com/apk/res/android}"
+          tools = "{http://schemas.android.com/tools}"
+          active = set()
+          for tag in ("uses-permission", "uses-permission-sdk-23", "uses-permission-sdk-m"):
+              for item in manifest.findall(tag):
+                  if item.get(tools + "node") != "remove":
+                      name = item.get(ns + "name")
+                      if name:
+                          active.add(name)
+          access = {
+              "android.permission.READ_MEDIA_VIDEO",
+              "android.permission.READ_MEDIA_IMAGES",
+              "android.permission.READ_MEDIA_AUDIO",
+              "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+              "android.permission.READ_EXTERNAL_STORAGE",
+              "android.permission.WRITE_EXTERNAL_STORAGE",
+              "android.permission.MANAGE_EXTERNAL_STORAGE",
+              "android.permission.ACCESS_MEDIA_LOCATION",
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.SYSTEM_ALERT_WINDOW",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+              "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+              "android.permission.VIBRATE",
+              "android.permission.WAKE_LOCK",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.SCHEDULE_EXACT_ALARM",
+              "android.permission.USE_EXACT_ALARM",
+          }
+          expected = {"android.permission.READ_MEDIA_VIDEO"}
+          observed = active & access
+          if observed != expected:
+              raise SystemExit(f"Unexpected media/network permission set: {sorted(observed)}")
+          app = manifest.find("application")
+          if app is None or app.get(ns + "requestLegacyExternalStorage") == "true":
+              raise SystemExit("Legacy external storage access must remain disabled")
+          print("Manifest access allowlist is exactly READ_MEDIA_VIDEO.")
+          PY
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - name: Verify packaged APK permission allowlist
+        run: |
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          aapt=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name aapt | sort -V | tail -n 1)
+          test -n "$aapt"
+          "$aapt" dump permissions "$apk" > /tmp/apk-permissions.txt
+          cat /tmp/apk-permissions.txt
+          python3 - <<'PY'
+          import re
+          text = open("/tmp/apk-permissions.txt", encoding="utf-8").read()
+          found = set(re.findall(r"android\.permission\.[A-Z0-9_]+", text))
+          access = {
+              "android.permission.READ_MEDIA_VIDEO",
+              "android.permission.READ_MEDIA_IMAGES",
+              "android.permission.READ_MEDIA_AUDIO",
+              "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
+              "android.permission.READ_EXTERNAL_STORAGE",
+              "android.permission.WRITE_EXTERNAL_STORAGE",
+              "android.permission.MANAGE_EXTERNAL_STORAGE",
+              "android.permission.ACCESS_MEDIA_LOCATION",
+              "android.permission.INTERNET",
+              "android.permission.ACCESS_NETWORK_STATE",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.POST_NOTIFICATIONS",
+              "android.permission.SYSTEM_ALERT_WINDOW",
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+              "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+              "android.permission.VIBRATE",
+              "android.permission.WAKE_LOCK",
+              "android.permission.RECEIVE_BOOT_COMPLETED",
+              "android.permission.SCHEDULE_EXACT_ALARM",
+              "android.permission.USE_EXACT_ALARM",
+          }
+          expected = {"android.permission.READ_MEDIA_VIDEO"}
+          observed = found & access
+          if observed != expected:
+              raise SystemExit(f"Unexpected APK media/network permission set: {sorted(observed)}")
+          print("APK permission allowlist is exactly READ_MEDIA_VIDEO.")
+          PY
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SmartVideoOrganizer-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
