@@ -45,7 +45,8 @@
 ## التحقق والتسليم
 - أوامر التحقق: `pnpm check` و`pnpm lint` و`pnpm test`.
 - يجب أن يجتاز GitHub Actions إعادة توليد Android باستخدام `CI=1 pnpm exec expo prebuild --platform android --clean`، وتدقيق Manifest؛ قائمة الأذونات المتوقعة `READ_MEDIA_VIDEO` و`INTERNET` فقط.
-- يبني GitHub Actions APK، ويدقق أذوناته داخل الحزمة ويرفعه كـartifact. يُعلن نجاح البناء فقط بعد نجاح workflow والتحقق من وجود APK؛ لا يُدّعى اختبار جهاز حقيقي ما لم يجرِ فعلاً.
+- يبني GitHub Actions إصدار Android مستقلاً عبر `assembleRelease`؛ يجب أن يحتوي APK على `assets/index.android.bundle` حتى لا ينتظر خادم Metro ويعمل بعد التثبيت دون اتصال عند التشغيل. يفحص CI وجود الحزمة غير الفارغة، ثم يدقق الأذونات ويرفع artifact باسم `SmartVideoOrganizer-offline-apk`. توقيع APK الحالي مخصص للاختبار وليس للنشر على المتجر.
+- لا يحتاج بدء التطبيق أو تصفح مكتبة الفيديو أو تحليلها إلى إنترنت؛ يسمح إذن الإنترنت فقط بتنزيل نموذج Vosk بطلب صريح. يُعلن نجاح البناء بعد نجاح workflow والتحقق من وجود APK وحزمة JavaScript داخله؛ لا يُدّعى اختبار جهاز حقيقي ما لم يجرِ فعلاً.
 
 ## التقنية المعتمدة
 قالب Expo Router / React Native / TypeScript قائم كما هو؛ وحدة Expo محلية Android للصوت وRoom لا تستبدل التطبيق بمشروع Native مستقل. مصدر حركة الفيديو يظل وحدة MediaStore الموجودة.

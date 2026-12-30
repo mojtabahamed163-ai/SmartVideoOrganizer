@@ -85,14 +85,27 @@ jobs:
           print("Manifest access allowlist is exactly READ_MEDIA_VIDEO and INTERNET (model downloads only).")
           PY
 
-      - name: Assemble debug APK
+      - name: Assemble standalone APK with embedded JavaScript
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew assembleRelease --no-daemon
 
-      - name: Verify packaged APK permission allowlist
+      - name: Verify standalone bundle and APK permission allowlist
         run: |
-          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          apk=android/app/build/outputs/apk/release/app-release.apk
           test -s "$apk"
+          python3 - "$apk" <<'PY'
+          import sys
+          import zipfile
+
+          with zipfile.ZipFile(sys.argv[1]) as archive:
+              try:
+                  bundle = archive.getinfo("assets/index.android.bundle")
+              except KeyError:
+                  raise SystemExit("Standalone APK is missing assets/index.android.bundle")
+              if bundle.file_size <= 0:
+                  raise SystemExit("Embedded JavaScript bundle is empty")
+              print(f"Embedded JavaScript bundle verified ({bundle.file_size} bytes).")
+          PY
           aapt=$(find "${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools" -type f -name aapt | sort -V | tail -n 1)
           test -n "$aapt"
           "$aapt" dump permissions "$apk" > /tmp/apk-permissions.txt
@@ -108,10 +121,10 @@ jobs:
           print("APK permission allowlist is exactly READ_MEDIA_VIDEO and INTERNET (model downloads only).")
           PY
 
-      - name: Upload debug APK
+      - name: Upload standalone APK
         uses: actions/upload-artifact@v4
         with:
-          name: SmartVideoOrganizer-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: SmartVideoOrganizer-offline-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14

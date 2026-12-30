@@ -22,8 +22,11 @@
 - سبق أن نجح GitHub Actions على الالتزام الذي يضيف الاستشارة والتعلم، وشمل البناء وتدقيق الأذونات ورفع artifact APK. سيُعاد التحقق على أحدث تحديث موثق عبر GitHub Actions قبل تسليم APK النهائي.
 - لم يُجرَ اختبار على جهاز Android فعلي.
 
+## إصلاح تعليق شاشة البداية
+أرسل المستخدم لقطة Android يظهر فيها شعار التطبيق فقط. فُحص ملف APK السابق، وتأكد أن نسخة `assembleDebug` لا تحتوي `assets/index.android.bundle`؛ لذلك كانت تتوقف عند splash بانتظار Metro غير المتاح على الهاتف. عُدّل workflow ليبني variant مستقلاً عبر `assembleRelease`، ويتحقق من أن حزمة JavaScript موجودة وغير فارغة قبل رفع APK. لا يتطلب إطلاق التطبيق أو فهرسة الفيديو اتصالاً بالشبكة؛ إذن الإنترنت يظل لتنزيل نموذج Vosk اختيارياً فقط. لا يُسلّم APK المصحح قبل نجاح CI والتحقق من bundle داخل الملف.
+
 ## طريقة البناء والتسليم
-GitHub Actions ينفذ TypeScript وlint والاختبارات، ثم `expo prebuild`، وتدقيق Manifest والحزمة، وتجميع APK ورفعه باسم `SmartVideoOrganizer-debug-apk`. لا تعلن نجاح البناء قبل اكتمال التشغيل بنجاح والتحقق من artifact. عند كل تحديث مستقر استخدم commit عادي إلى `origin/main`، ولا تستخدم force-push.
+GitHub Actions ينفذ TypeScript وlint والاختبارات، ثم `expo prebuild`، وتدقيق Manifest والحزمة، وتجميع APK مستقل عبر `assembleRelease` والتحقق من `assets/index.android.bundle` ثم رفعه باسم `SmartVideoOrganizer-offline-apk`. توقيع APK الحالي للاختبار وليس إصدار متجر. لا تعلن نجاح البناء قبل اكتمال التشغيل بنجاح والتحقق من artifact. عند كل تحديث مستقر استخدم commit عادي إلى `origin/main`، ولا تستخدم force-push.
 
 ## مرجع تقني
 التفاصيل المحدثة للنطاق والخصوصية والواجهات والاختبارات موجودة في `requirements.md` و`architecture.md`. لا تضمّن ملفات نماذج Vosk أو APK داخل Git.
