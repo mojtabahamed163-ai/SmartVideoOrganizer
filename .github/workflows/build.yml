@@ -87,7 +87,7 @@ jobs:
 
       - name: Assemble standalone APK with embedded JavaScript
         working-directory: android
-        run: ./gradlew assembleRelease --no-daemon
+        run: ./gradlew assembleRelease -Pandroid.enableMinifyInReleaseBuilds=false --no-daemon
 
       - name: Verify standalone bundle and APK permission allowlist
         run: |
