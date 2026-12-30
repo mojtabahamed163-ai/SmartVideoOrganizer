@@ -25,6 +25,7 @@ export interface VideoFolder {
   name: string;
   videoCount: number;
   totalSizeBytes: number;
+  sizeComplete: boolean;
 }
 
 export interface ClassificationResult {

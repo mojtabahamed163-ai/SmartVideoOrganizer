@@ -150,7 +150,7 @@ export default function HomeScreen() {
                   <View style={[styles.folderIcon, { backgroundColor: colors.softAccent }]}><MaterialCommunityIcons name="folder-play-outline" size={22} color={colors.primary} /></View>
                   <View style={styles.folderCopy}>
                     <Text numberOfLines={1} style={[styles.folderName, { color: colors.text }]}>{folder.name}</Text>
-                    <Text style={[styles.folderMeta, { color: colors.muted }]}>{folder.videoCount.toLocaleString("ar")} فيديو · {formatBytes(folder.totalSizeBytes)}</Text>
+                    <Text style={[styles.folderMeta, { color: colors.muted }]}>{folder.videoCount.toLocaleString("ar")} فيديو · {folder.sizeComplete ? formatBytes(folder.totalSizeBytes) : `حجم معروف فقط: ${formatBytes(folder.totalSizeBytes)}`}</Text>
                   </View>
                 </View>
                 <Pressable onPress={() => router.push({ pathname: "/sort", params: { folderId: folder.id, folderName: folder.name } })} style={[styles.sortButton, { backgroundColor: colors.primary }]}>

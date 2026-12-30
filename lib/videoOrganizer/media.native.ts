@@ -8,6 +8,7 @@ import { assertExactVideoSnapshot, assertSafeDestinationPath, type VideoMoveDest
 import { moveAfterPersistingIntent } from "./move-intent";
 import { choosePendingMoveRecovery } from "./pending-move-contract";
 import { chooseUndoAction } from "./undo-contract";
+import { addVideoFileSize } from "./video-folder-size";
 import type { MovedVideo, VideoAsset, VideoCategory, VideoFolder } from "./types";
 
 type MediaStoreSnapshot = {
@@ -62,21 +63,26 @@ export async function listVideoFolders(): Promise<VideoFolder[]> {
   const albums = await MediaLibrary.getAlbumsAsync({ includeSmartAlbums: false });
   const namesById = new Map(albums.map((album) => [album.id, album.title]));
   const assets = await getAllVideoAssets();
-  const grouped = new Map<string, { name: string; count: number; bytes: number }>();
+  const grouped = new Map<string, { name: string; count: number; totalSizeBytes: number; sizeComplete: boolean }>();
 
   for (const asset of assets) {
     if (!isVideoMediaType(asset.mediaType)) continue;
     const id = asset.albumId ?? "video-root";
     const name = namesById.get(id) ?? (id === "video-root" ? "فيديوهات أخرى" : "مجلد فيديو");
-    const fileSize = await getVideoFileSize(asset.uri);
-    const current = grouped.get(id) ?? { name, count: 0, bytes: 0 };
-    current.count += 1;
-    current.bytes += fileSize;
-    grouped.set(id, current);
+    const fileSizeBytes = await getVideoFileSize(asset.uri);
+    const current = grouped.get(id) ?? { name, count: 0, totalSizeBytes: 0, sizeComplete: true };
+    const size = addVideoFileSize(current, fileSizeBytes);
+    grouped.set(id, { name: current.name, count: current.count + 1, ...size });
   }
 
   return [...grouped.entries()]
-    .map(([id, value]) => ({ id, name: value.name, videoCount: value.count, totalSizeBytes: value.bytes }))
+    .map(([id, value]) => ({
+      id,
+      name: value.name,
+      videoCount: value.count,
+      totalSizeBytes: value.totalSizeBytes,
+      sizeComplete: value.sizeComplete,
+    }))
     .filter((folder) => folder.videoCount > 0)
     .sort((a, b) => b.videoCount - a.videoCount || a.name.localeCompare(b.name, "ar"));
 }
@@ -98,7 +104,7 @@ export async function getVideosForFolder(folderId: string): Promise<VideoAsset[]
       uri: asset.uri,
       mediaType: "video",
       durationSeconds: asset.duration,
-      fileSizeBytes: await getVideoFileSize(asset.uri),
+      fileSizeBytes: (await getVideoFileSize(asset.uri)) ?? 0,
       albumId: asset.albumId ?? null,
       albumName: asset.albumId ? namesById.get(asset.albumId) ?? "مجلد فيديو" : "فيديوهات أخرى",
     });
@@ -210,11 +216,14 @@ async function getAllVideoAssets(albumId?: string): Promise<MediaLibrary.Asset[]
   return all;
 }
 
-async function getVideoFileSize(uri: string): Promise<number> {
+async function getVideoFileSize(uri: string): Promise<number | null> {
   try {
     const file = await FileSystem.getInfoAsync(uri);
-    return file.exists && "size" in file ? file.size ?? 0 : 0;
+    if (!file.exists || !("size" in file) || typeof file.size !== "number" || !Number.isSafeInteger(file.size) || file.size < 0) {
+      return null;
+    }
+    return file.size;
   } catch {
-    return 0;
+    return null;
   }
 }
