@@ -118,9 +118,18 @@ class VideoAudioModule : Module() {
       true
     }
 
-    AsyncFunction("saveCachedAnalysis") { videoId: String, fileSizeBytes: Double, modifiedTimeMs: Double,
-      modelFingerprint: String, speechText: String, extractedText: String, category: String,
-      confidence: Double, reason: String, frameSimilarity: Double ->
+    AsyncFunction("saveCachedAnalysis") { recordJson: String ->
+      val record = JSONObject(recordJson)
+      val videoId = record.getString("videoId")
+      val fileSizeBytes = record.getDouble("fileSizeBytes")
+      val modifiedTimeMs = record.getDouble("modifiedTimeMs")
+      val modelFingerprint = record.getString("modelFingerprint")
+      val speechText = record.optString("speechText", "")
+      val extractedText = record.optString("extractedText", "")
+      val category = record.optString("category", "")
+      val confidence = record.optDouble("confidence", 0.0)
+      val reason = record.optString("reason", "")
+      val frameSimilarity = record.optDouble("frameSimilarity", 0.0)
       require(videoId.isNotBlank() && fileSizeBytes >= 0 && modifiedTimeMs >= 0) { "توقيع ملف الفيديو غير صالح." }
       val context = appContext.reactContext ?: throw IllegalStateException("سياق التطبيق غير متاح.")
       val batchState = if (category.isNotBlank() && confidence >= 0.6) "waiting" else "ignored"

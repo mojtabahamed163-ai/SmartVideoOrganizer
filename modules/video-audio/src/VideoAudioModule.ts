@@ -49,18 +49,7 @@ export type VideoAudioNativeModule = {
   ): Promise<CachedVideoAnalysis | null>;
   getBatchCandidates(): Promise<StoredBatchCandidate[]>;
   setBatchState(videoIdsJson: string, state: "waiting" | "ready" | "moved" | "ignored" | "stale"): Promise<boolean>;
-  saveCachedAnalysis(
-    videoId: string,
-    fileSizeBytes: number,
-    modifiedTimeMs: number,
-    modelFingerprint: string,
-    speechText: string,
-    extractedText: string,
-    category: string,
-    confidence: number,
-    reason: string,
-    frameSimilarity: number,
-  ): Promise<boolean>;
+  saveCachedAnalysis(recordJson: string): Promise<boolean>;
   deleteCachedAnalysis(videoId: string): Promise<boolean>;
 };
 

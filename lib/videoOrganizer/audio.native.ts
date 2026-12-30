@@ -57,18 +57,18 @@ export function saveCachedVideoAnalysis(
   reason: string,
   frameSimilarity: number,
 ): Promise<boolean> {
-  return nativeAudioModule().saveCachedAnalysis(
+  return nativeAudioModule().saveCachedAnalysis(JSON.stringify({
     videoId,
     fileSizeBytes,
     modifiedTimeMs,
     modelFingerprint,
     speechText,
     extractedText,
-    category ?? "",
+    category: category ?? "",
     confidence,
     reason,
     frameSimilarity,
-  );
+  }));
 }
 
 export function removeCachedVideoAnalysis(videoId: string): Promise<boolean> {
