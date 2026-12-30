@@ -157,6 +157,7 @@ const config: ExpoConfig & { logoUrl: string } = {
       },
     ],
     "./plugins/with-remove-legacy-storage",
+    "./plugins/with-remove-debug-alert-window",
   ],
   experiments: {
     typedRoutes: true,
