@@ -12,7 +12,9 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 class VideoMoverModule : Module() {
   private val requestCode = 24118
+  private val pendingMoveLock = Any()
   private var pendingMove: PendingMove? = null
+  private var operationActive = false
 
   override fun definition() = ModuleDefinition {
     Name("VideoMover")
@@ -22,47 +24,62 @@ class VideoMoverModule : Module() {
     }
 
     AsyncFunction("moveVideo") { id: String, expectedSize: Double, expectedPath: String, destinationPath: String, destinationKind: String, promise: Promise ->
-      val activity = appContext.activityProvider?.currentActivity
-      if (activity == null) {
-        promise.reject("E_NO_ACTIVITY", "لا توجد نافذة Android لطلب موافقة المستخدم.", null)
-      } else if (Build.VERSION.SDK_INT < 30) {
-        promise.reject("E_API", "يتطلب تحريك MediaStore Android 11 أو أحدث.", null)
-      } else if (pendingMove != null) {
-        promise.reject("E_BUSY", "هناك طلب نقل آخر قيد الانتظار.", null)
-      } else {
-        try {
-          val uri = uriForId(id)
-          val before = querySnapshot(uri) ?: throw IllegalStateException("لم يعثر MediaStore على الفيديو المطلوب.")
-          val size = expectedSize.toLong()
-          if (expectedSize <= 0 || expectedSize != size.toDouble() || before.id != id || before.fileSizeBytes != size || before.relativePath != expectedPath) {
-            throw IllegalStateException("تغير معرّف الفيديو أو مساره أو حجمه قبل الحركة.")
-          }
-          validateDestination(destinationPath, destinationKind)
-          if (destinationPath == expectedPath) throw IllegalStateException("مسار المصدر والوجهة متطابقان.")
+      synchronized(pendingMoveLock) {
+        val activity = appContext.activityProvider?.currentActivity
+        if (activity == null) {
+          promise.reject("E_NO_ACTIVITY", "لا توجد نافذة Android لطلب موافقة المستخدم.", null)
+        } else if (Build.VERSION.SDK_INT < 30) {
+          promise.reject("E_API", "يتطلب تحريك MediaStore Android 11 أو أحدث.", null)
+        } else if (operationActive) {
+          promise.reject("E_BUSY", "هناك طلب نقل آخر قيد الانتظار.", null)
+        } else {
+          try {
+            val uri = uriForId(id)
+            val before = querySnapshot(uri) ?: throw IllegalStateException("لم يعثر MediaStore على الفيديو المطلوب.")
+            val size = expectedSize.toLong()
+            if (expectedSize <= 0 || expectedSize != size.toDouble() || before.id != id || before.fileSizeBytes != size || before.relativePath != expectedPath) {
+              throw IllegalStateException("تغير معرّف الفيديو أو مساره أو حجمه قبل الحركة.")
+            }
+            validateDestination(destinationPath, destinationKind)
+            if (destinationPath == expectedPath) throw IllegalStateException("مسار المصدر والوجهة متطابقان.")
 
-          val writeRequest = MediaStore.createWriteRequest(activity.contentResolver, listOf(uri))
-          pendingMove = PendingMove(uri, id, size, expectedPath, destinationPath, promise)
-          @Suppress("DEPRECATION")
-          activity.startIntentSenderForResult(writeRequest.intentSender, requestCode, null, 0, 0, 0)
-        } catch (error: Exception) {
-          promise.reject("E_MOVE_REQUEST", error.message ?: "تعذر إنشاء طلب النقل.", error)
+            val writeRequest = MediaStore.createWriteRequest(activity.contentResolver, listOf(uri))
+            val operation = PendingMove(uri, id, size, expectedPath, destinationPath, promise)
+            pendingMove = operation
+            operationActive = true
+            try {
+              @Suppress("DEPRECATION")
+              activity.startIntentSenderForResult(writeRequest.intentSender, requestCode, null, 0, 0, 0)
+            } catch (error: Exception) {
+              if (pendingMove === operation) {
+                pendingMove = null
+                operationActive = false
+              }
+              throw error
+            }
+          } catch (error: Exception) {
+            promise.reject("E_MOVE_REQUEST", error.message ?: "تعذر إنشاء طلب النقل.", error)
+          }
         }
       }
     }
 
     OnActivityResult { _, payload ->
       if (payload.requestCode == requestCode) {
-        val operation = pendingMove
-        pendingMove = null
+        val operation = synchronized(pendingMoveLock) {
+          pendingMove.also { pendingMove = null }
+        }
         if (operation != null) {
-          if (payload.resultCode != Activity.RESULT_OK) {
-            operation.promise.reject("E_PERMISSION_DENIED", "لم يمنح Android موافقة تعديل الفيديو؛ لم تُنفذ الحركة.", null)
-          } else {
-            try {
+          try {
+            if (payload.resultCode != Activity.RESULT_OK) {
+              operation.promise.reject("E_PERMISSION_DENIED", "لم يمنح Android موافقة تعديل الفيديو؛ لم تُنفذ الحركة.", null)
+            } else {
               completeMove(operation)
-            } catch (error: Exception) {
-              operation.promise.reject("E_MOVE_VERIFY", error.message ?: "تعذر التحقق من نتيجة الحركة.", error)
             }
+          } catch (error: Exception) {
+            operation.promise.reject("E_MOVE_VERIFY", error.message ?: "تعذر التحقق من نتيجة الحركة.", error)
+          } finally {
+            synchronized(pendingMoveLock) { operationActive = false }
           }
         }
       }
@@ -99,8 +116,8 @@ class VideoMoverModule : Module() {
   }
 
   private fun uriForId(id: String): Uri {
-    if (id.startsWith("content://")) return Uri.parse(id)
     val numericId = id.toLongOrNull() ?: throw IllegalArgumentException("معرف MediaStore غير صالح.")
+    if (numericId <= 0 || numericId.toString() != id) throw IllegalArgumentException("يجب أن يكون معرف MediaStore رقماً موجباً موحداً.")
     return ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, numericId)
   }
 
@@ -117,8 +134,24 @@ class VideoMoverModule : Module() {
         path.none { it.code < 0x20 || it.code == 0x7f } &&
         path.split('/').none { it == "." || it == ".." }
 
-    val validCategoryPath = destinationKind != "category" || (path.startsWith("Movies/") && path.endsWith("/"))
-    if (!safeRelativePath || !validCategoryPath) {
+    val allowedCategories = setOf(
+      "تكنولوجيا وأجهزة ذكية",
+      "تصوير ومونتاج",
+      "ألعاب",
+      "أفلام ومسلسلات",
+      "تطوير الذات ونصائح",
+      "خلفيات وموسيقى",
+    )
+    val categoryPrefix = "Movies/فيديوهات_مرتبة - "
+    val requestedCategory = path.removePrefix(categoryPrefix).removeSuffix("/")
+    val validCategoryPath =
+      destinationKind != "category" ||
+        (path.startsWith(categoryPrefix) && path.endsWith("/") && requestedCategory in allowedCategories)
+    val validRestorePath = destinationKind != "restore" || path.isNotEmpty()
+    if (!safeRelativePath || !validCategoryPath || !validRestorePath) {
+      if (destinationKind == "restore" && path.isEmpty()) {
+        throw IllegalArgumentException("استعادة فيديو إلى جذر التخزين غير مدعومة بأمان؛ لم تُنفذ أي حركة.")
+      }
       throw IllegalArgumentException("مسار الوجهة ليس مساراً نسبياً آمناً؛ تبقى وجهة التصنيف ضمن Movies/.")
     }
   }

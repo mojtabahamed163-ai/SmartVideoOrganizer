@@ -30,6 +30,7 @@
 - معاينة الويب لا تملك MediaStore ولا تعرض بيانات بديلة مضللة؛ توضّح أن فهرس الفيديو المحلي متاح في التطبيق على الجهاز.
 - النقل يحدّث صف MediaStore نفسه إلى مجلد الوجهة تحت `Movies/` بتغيير `MediaColumns.RELATIVE_PATH`، من دون نسخ أو حذف. يسجل التطبيق `_ID` والحجم والمسار الأصلي قبل الحركة ثم يتحقق من المعرف والمسار والحجم بعد الحركة.
 - يطلب Android موافقة المستخدم على تعديل وسائط تطبيق آخر عبر واجهة كتابة النظام عند الحاجة. التراجع هو تحديث عكسي للمسار النسبي للأصل نفسه؛ رفض الإذن يبقيه كما هو.
+- يُرفض بدء النقل عندما يكون المسار النسبي الأصلي فارغاً (ملف في جذر التخزين)، لأن بعض مسارات MediaProvider لا تضمن نقله عكسياً إلى الجذر؛ تبقى هذه الفيديوهات في موضعها ولا تُدرج كنقل مكتمل.
 - عند اختلاف الحجم أو المسار أو تعذر إيجاد URI نفسه، لا تُستنتج هوية بديلة بالاسم وحده ولا تنفذ الوحدة أي حذف؛ يسجل فشل قابل لإعادة المحاولة.
 - OCR/الإطارات المؤقتة مشتقة محلياً من الفيديو. لا يرسل التطبيق محتوى الإطار أو النص أو بيانات الملف للشبكة، ولا يحلل الصوت.
 - القالب يهيئ خادماً وقاعدة بيانات لكن واجهة التطبيق لا تستخدمهما لتخزين أو معالجة بيانات الوسائط. Debug APK يظل منفصلاً عن اختبار الجهاز وإصدار النشر.
@@ -41,4 +42,4 @@
 - تحقق معاينة Webdev بعد تشغيل Metro وAPI عبر أوامر Webdev المُدارة؛ لا تُعامل معاينة الويب كاختبار Native.
 - لا يُعلن عن APK قبل نجاح GitHub Actions وتأكيد وجود artifact وفحص أذوناته. لا يُدّعى اختبار جهاز فعلي.
 
-المراجع الرسمية: [Expo MediaLibrary SDK 58](https://docs.expo.dev/versions/v58.0.0/sdk/media-library/)؛ [Expo Modules](https://docs.expo.dev/modules/get-started/)؛ [Android shared media storage](https://developer.android.com/training/data-storage/shared/media).
+المراجع الرسمية: [Expo MediaLibrary SDK 58](https://docs.expo.dev/versions/v58.0.0/sdk/media-library/)؛ [Expo Modules](https://docs.expo.dev/modules/get-started/)؛ [Android shared media storage](https://developer.android.com/training/data-storage/shared/media)؛ [MediaStore RELATIVE_PATH](https://developer.android.com/reference/android/provider/MediaStore.MediaColumns#RELATIVE_PATH)؛ [AOSP MediaProvider](https://android.googlesource.com/platform/packages/providers/MediaProvider/+/refs/heads/master/src/com/android/providers/media/MediaProvider.java).

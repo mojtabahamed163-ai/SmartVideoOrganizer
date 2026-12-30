@@ -1,3 +1,5 @@
+import { VIDEO_CATEGORIES } from "./types";
+
 export interface MediaStoreSnapshot {
   id: string;
   filename: string;
@@ -27,7 +29,16 @@ export function assertExactVideoSnapshot(snapshot: MediaStoreSnapshot, expected:
 
 export type VideoMoveDestinationKind = "category" | "restore";
 
+export class UnsafeRestoreDestinationError extends Error {
+  constructor() {
+    super("لا يمكن نقل فيديو من جذر التخزين؛ يتعذر ضمان استعادته إلى الجذر لاحقاً، فبقي في مكانه.");
+    this.name = "UnsafeRestoreDestinationError";
+  }
+}
+
 export function assertSafeDestinationPath(path: string, kind: VideoMoveDestinationKind): void {
+  if (kind === "restore" && path.length === 0) throw new UnsafeRestoreDestinationError();
+
   const safeRelativePath =
     !path.startsWith("/") &&
     !path.includes("\\") &&
@@ -35,7 +46,9 @@ export function assertSafeDestinationPath(path: string, kind: VideoMoveDestinati
     !path.includes("//") &&
     !/[\u0000-\u001f\u007f]/.test(path) &&
     !path.split("/").some((segment) => segment === "." || segment === "..");
-  const validCategoryPath = kind !== "category" || (path.startsWith("Movies/") && path.endsWith("/"));
+  const validCategoryPath =
+    kind !== "category" ||
+    VIDEO_CATEGORIES.some((category) => path === `Movies/فيديوهات_مرتبة - ${category}/`);
 
   if (!safeRelativePath || !validCategoryPath) {
     throw new Error("مسار الوجهة ليس مساراً نسبياً آمناً؛ تبقى وجهة التصنيف ضمن Movies/.");

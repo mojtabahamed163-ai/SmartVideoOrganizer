@@ -118,6 +118,9 @@ export async function moveVideoToCategory(
   if (video.fileSizeBytes > 0 && snapshot.fileSizeBytes !== video.fileSizeBytes) {
     throw new Error("تغيّر حجم الفيديو منذ الفهرسة؛ أُلغيت الحركة لحماية الأصل.");
   }
+  // Android MediaProvider does not guarantee moving an item back into the storage root.
+  // Keep root-level videos untouched rather than creating a move that cannot be safely undone.
+  assertSafeDestinationPath(snapshot.relativePath, "restore");
   const toRelativePath = `${SORTED_PATH_PREFIX}${category}/`;
   assertSafeDestinationPath(toRelativePath, "category");
   if (snapshot.relativePath === toRelativePath) throw new Error("الفيديو موجود مسبقاً في مجلد هذه الفئة.");

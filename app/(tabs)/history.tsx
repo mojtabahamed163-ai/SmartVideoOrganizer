@@ -1,6 +1,6 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
@@ -17,21 +17,32 @@ export default function HistoryScreen() {
   const [loading, setLoading] = useState(true);
   const [undoing, setUndoing] = useState("");
   const [message, setMessage] = useState("");
+  const [historyError, setHistoryError] = useState("");
+  const undoActiveRef = useRef(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
-    setHistory(await readSortHistory());
-    setLoading(false);
+    try {
+      setHistory(await readSortHistory());
+      setHistoryError("");
+    } catch {
+      setHistoryError("تعذر قراءة السجل المحلي؛ لم نعرضه كسجل فارغ ولم نعدّل بياناته.");
+    } finally {
+      setLoading(false);
+    }
   }, []);
   useFocusEffect(useCallback(() => { void refresh(); }, [refresh]));
 
   const undoEntry = async (entry: SortHistoryEntry) => {
-    if (!entry.moved.length) return;
+    if (undoActiveRef.current) return;
+    const confirmedMoves = entry.moved.filter((move) => move.state !== "pending");
+    if (confirmedMoves.length === 0) return;
+    undoActiveRef.current = true;
     setUndoing(entry.id);
     setMessage("");
     try {
-      const remainingMoved: MovedVideo[] = [];
-      for (const moved of [...entry.moved].reverse()) {
+      const remainingMoved: MovedVideo[] = entry.moved.filter((move) => move.state === "pending");
+      for (const moved of [...confirmedMoves].reverse()) {
         try {
           await undoMovedVideo(moved);
         } catch {
@@ -39,14 +50,17 @@ export default function HistoryScreen() {
         }
       }
       await markHistoryUndone(entry.id, remainingMoved);
-      const restoredCount = entry.moved.length - remainingMoved.length;
+      const remainingConfirmedCount = remainingMoved.filter((move) => move.state !== "pending").length;
+      const restoredCount = confirmedMoves.length - remainingConfirmedCount;
+      const unresolvedCount = remainingMoved.filter((move) => move.state === "pending").length;
       setMessage(remainingMoved.length === 0
         ? `أُعيدت ${restoredCount.toLocaleString("ar")} فيديو إلى مواقعها الأصلية.`
-        : `أُعيد ${restoredCount.toLocaleString("ar")} فيديو، وتعذّر استرجاع ${remainingMoved.length.toLocaleString("ar")}؛ بقيت في السجل لإعادة المحاولة.`);
+        : `أُعيد ${restoredCount.toLocaleString("ar")} فيديو؛ بقيت ${remainingConfirmedCount.toLocaleString("ar")} حركات مؤكدة لتعذّر استرجاعها${unresolvedCount ? `، وهناك ${unresolvedCount.toLocaleString("ar")} نوايا نقل غير محسومة محفوظة دون محاولة التراجع عنها` : ""}.`);
       await refresh();
     } catch {
       setMessage("تعذّر حفظ نتيجة التراجع. لم تُحذف أي ملفات يدوياً؛ تحقق من مكتبة الوسائط ثم أعد المحاولة.");
     } finally {
+      undoActiveRef.current = false;
       setUndoing("");
     }
   };
@@ -62,6 +76,11 @@ export default function HistoryScreen() {
         {message ? <Text style={[styles.message, { color: colors.primary }]}>{message}</Text> : null}
         {loading ? (
           <View style={[styles.empty, { backgroundColor: colors.surface, borderColor: colors.border }]}><ActivityIndicator color={colors.primary} /></View>
+        ) : historyError ? (
+          <View style={[styles.empty, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <MaterialCommunityIcons name="alert-circle-outline" size={25} color={colors.danger} />
+            <Text style={[styles.emptyBody, { color: colors.danger }]}>{historyError}</Text>
+          </View>
         ) : history.length === 0 ? (
           <View style={[styles.empty, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <View style={[styles.emptyIcon, { backgroundColor: colors.softAccent }]}><MaterialCommunityIcons name="history" size={26} color={colors.primary} /></View>
@@ -71,7 +90,8 @@ export default function HistoryScreen() {
         ) : (
           <View style={styles.list}>
             {history.map((entry) => {
-              const movedCount = entry.moved.length;
+              const movedCount = entry.moved.filter((move) => move.state !== "pending").length;
+              const pendingCount = entry.moved.filter((move) => move.state === "pending").length;
               const categorySummary = Object.entries(entry.categories).filter(([, count]) => Boolean(count)).map(([name, count]) => `${name} ${Number(count).toLocaleString("ar")}`).join(" · ");
               return (
                 <View key={entry.id} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -86,8 +106,9 @@ export default function HistoryScreen() {
                   <View style={[styles.divider, { backgroundColor: colors.border }]} />
                   <Text style={[styles.detail, { color: colors.muted }]}>تمت معالجة {entry.processed.toLocaleString("ar")} فيديو{entry.cancelled ? " · أُوقفت العملية" : ""}</Text>
                   <Text style={[styles.detail, { color: colors.muted }]}>{categorySummary || "لم يُنقل أي فيديو"}</Text>
+                  {pendingCount > 0 && <Text style={[styles.detail, { color: colors.danger }]}>{pendingCount.toLocaleString("ar")} نوايا نقل غير محسومة؛ لم تُحسب كحركات مكتملة ولن نحاول التراجع عنها تلقائياً.</Text>}
                   {movedCount > 0 && (
-                    <Pressable disabled={undoing === entry.id} onPress={() => void undoEntry(entry)} style={[styles.undoButton, { borderColor: colors.border, opacity: undoing === entry.id ? 0.6 : 1 }]}>
+                    <Pressable disabled={Boolean(undoing)} onPress={() => void undoEntry(entry)} style={[styles.undoButton, { borderColor: colors.border, opacity: undoing === entry.id ? 0.6 : 1 }]}>
                       {undoing === entry.id ? <ActivityIndicator size="small" color={colors.primary} /> : <MaterialCommunityIcons name="undo-variant" size={17} color={colors.primary} />}
                       <Text style={[styles.undoText, { color: colors.primary }]}>{undoing === entry.id ? "جارٍ التراجع..." : `تراجع عن نقل ${movedCount.toLocaleString("ar")} فيديو`}</Text>
                     </Pressable>

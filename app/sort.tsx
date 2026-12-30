@@ -8,6 +8,7 @@ import { ScreenContainer } from "@/components/screen-container";
 import { analyzeVideoLocally, type ProcessingMode } from "@/lib/videoOrganizer/analyze";
 import { saveSortHistoryEntry } from "@/lib/videoOrganizer/history";
 import { getVideosForFolder, getVideoPermissionState, moveVideoToCategory } from "@/lib/videoOrganizer/media";
+import { UnsafeRestoreDestinationError } from "@/lib/videoOrganizer/move-contract";
 import { getAppPalette } from "@/lib/videoOrganizer/ui";
 import type { SortHistoryEntry } from "@/lib/videoOrganizer/types";
 import { useThemeContext } from "@/lib/theme-provider";
@@ -25,6 +26,7 @@ export default function SortScreen() {
   const [paused, setPaused] = useState(false);
   const pausedRef = useRef(false);
   const cancelRef = useRef(false);
+  const sortActiveRef = useRef(false);
   const [started, setStarted] = useState(false);
   const [wasCancelled, setWasCancelled] = useState(false);
   const [total, setTotal] = useState(0);
@@ -38,6 +40,8 @@ export default function SortScreen() {
   const [summary, setSummary] = useState("");
 
   const runSort = async () => {
+    if (sortActiveRef.current) return;
+    sortActiveRef.current = true;
     const historyId = `${Date.now()}`;
     const entry: SortHistoryEntry = {
       id: historyId,
@@ -48,6 +52,7 @@ export default function SortScreen() {
       categories: {},
       cancelled: false,
     };
+    let unsafeRootSkipped = 0;
     try {
       if (Platform.OS !== "android") throw new Error("افتح التطبيق على Android لفرز فيديوهات الجهاز. معاينة الويب لا تملك صلاحية الوصول إلى الملفات.");
       const permission = await getVideoPermissionState();
@@ -76,12 +81,14 @@ export default function SortScreen() {
             const pendingIndex = entry.moved.findIndex((item) => item.videoId === moved.videoId && item.state === "pending");
             if (pendingIndex >= 0) entry.moved[pendingIndex] = moved;
             entry.categories[result.category] = (entry.categories[result.category] ?? 0) + 1;
-            setMovedCount(entry.moved.length);
+            setMovedCount(entry.moved.filter((item) => item.state !== "pending").length);
             await saveSortHistoryEntry(entry);
           } else {
             setSkippedCount((count) => count + 1);
           }
         } catch (caught) {
+          if (caught instanceof Error && caught.message.includes("سجل النقل")) throw caught;
+          if (caught instanceof UnsafeRestoreDestinationError) unsafeRootSkipped += 1;
           if (caught instanceof Error && caught.message.includes("بيانات المحاولة")) {
             setError("تعذر تأكيد حالة أحد الفيديوهات. أُبقيت تفاصيله في السجل لإعادة المحاولة؛ لا تحذف أي ملف يدوياً.");
           }
@@ -95,22 +102,31 @@ export default function SortScreen() {
       entry.cancelled = cancelRef.current;
       await saveSortHistoryEntry(entry);
       setWasCancelled(cancelRef.current);
+      const rootNotice = unsafeRootSkipped > 0
+        ? ` تُرك ${unsafeRootSkipped.toLocaleString("ar")} فيديو في جذر التخزين دون نقل؛ لأن Android لا يضمن استعادته إلى الجذر عند التراجع.`
+        : "";
       setSummary(cancelRef.current
-        ? "أُوقفت العملية بعد الفيديو الحالي. يمكنك التراجع عن الفيديوهات التي نُقلت من السجل."
-        : "اكتملت المعالجة المحلية. العناصر غير الواضحة بقيت في مواقعها الأصلية.");
+        ? `أُوقفت العملية بعد الفيديو الحالي. يمكنك التراجع عن الفيديوهات التي نُقلت من السجل.${rootNotice}`
+        : `اكتملت المعالجة المحلية. العناصر غير الواضحة بقيت في مواقعها الأصلية.${rootNotice}`);
       setDone(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "تعذّر بدء الفرز.");
       if (entry.processed > 0 || entry.moved.length > 0) {
         entry.cancelled = cancelRef.current;
-        await saveSortHistoryEntry(entry);
+        try {
+          await saveSortHistoryEntry(entry);
+        } catch {
+          setError("تعذر تحديث السجل المحلي؛ أُوقفت الحركة لحماية الفيديوهات، ولا تحذف أي ملف يدوياً.");
+        }
       }
     } finally {
+      sortActiveRef.current = false;
       setBusy(false);
     }
   };
 
   const start = () => {
+    if (sortActiveRef.current) return;
     setStarted(true);
     setBusy(true);
     void runSort();

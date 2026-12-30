@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { assertExactVideoSnapshot, assertSafeDestinationPath, type MediaStoreSnapshot } from "./move-contract";
+import { assertExactVideoSnapshot, assertSafeDestinationPath, UnsafeRestoreDestinationError, type MediaStoreSnapshot } from "./move-contract";
 
 const valid: MediaStoreSnapshot = {
   id: "123",
@@ -38,9 +38,12 @@ describe("MediaStore destination paths", () => {
     expect(() => assertSafeDestinationPath("DCIM/Camera/", "category")).toThrow();
   });
 
-  it("allows a safe original folder or the MediaStore root for Undo", () => {
+  it("allows a safe original folder for Undo", () => {
     expect(() => assertSafeDestinationPath("DCIM/Camera/", "restore")).not.toThrow();
-    expect(() => assertSafeDestinationPath("", "restore")).not.toThrow();
+  });
+
+  it("rejects a move from or back to the storage root when Android cannot guarantee that restore", () => {
+    expect(() => assertSafeDestinationPath("", "restore")).toThrow(UnsafeRestoreDestinationError);
   });
 
   it.each(["../DCIM/", "DCIM/../Camera/", "/DCIM/Camera/", "DCIM\\Camera\\", "DCIM/Camera:backup/", "DCIM//Camera/"])(
