@@ -3,7 +3,7 @@ package expo.modules.videomover
 import android.app.Activity
 import android.content.ContentUris
 import android.content.ContentValues
-import android.media.MediaStore
+import android.provider.MediaStore
 import android.net.Uri
 import android.os.Build
 import expo.modules.kotlin.Promise
