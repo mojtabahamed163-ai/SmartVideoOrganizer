@@ -75,31 +75,8 @@ jobs:
                       name = item.get(ns + "name")
                       if name:
                           active.add(name)
-          access = {
-              "android.permission.READ_MEDIA_VIDEO",
-              "android.permission.READ_MEDIA_IMAGES",
-              "android.permission.READ_MEDIA_AUDIO",
-              "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-              "android.permission.READ_EXTERNAL_STORAGE",
-              "android.permission.WRITE_EXTERNAL_STORAGE",
-              "android.permission.MANAGE_EXTERNAL_STORAGE",
-              "android.permission.ACCESS_MEDIA_LOCATION",
-              "android.permission.INTERNET",
-              "android.permission.ACCESS_NETWORK_STATE",
-              "android.permission.RECORD_AUDIO",
-              "android.permission.POST_NOTIFICATIONS",
-              "android.permission.SYSTEM_ALERT_WINDOW",
-              "android.permission.FOREGROUND_SERVICE",
-              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-              "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
-              "android.permission.VIBRATE",
-              "android.permission.WAKE_LOCK",
-              "android.permission.RECEIVE_BOOT_COMPLETED",
-              "android.permission.SCHEDULE_EXACT_ALARM",
-              "android.permission.USE_EXACT_ALARM",
-          }
           expected = {"android.permission.READ_MEDIA_VIDEO"}
-          observed = active & access
+          observed = {name for name in active if name.startswith("android.permission.")}
           if observed != expected:
               raise SystemExit(f"Unexpected media/network permission set: {sorted(observed)}")
           app = manifest.find("application")
@@ -124,31 +101,8 @@ jobs:
           import re
           text = open("/tmp/apk-permissions.txt", encoding="utf-8").read()
           found = set(re.findall(r"android\.permission\.[A-Z0-9_]+", text))
-          access = {
-              "android.permission.READ_MEDIA_VIDEO",
-              "android.permission.READ_MEDIA_IMAGES",
-              "android.permission.READ_MEDIA_AUDIO",
-              "android.permission.READ_MEDIA_VISUAL_USER_SELECTED",
-              "android.permission.READ_EXTERNAL_STORAGE",
-              "android.permission.WRITE_EXTERNAL_STORAGE",
-              "android.permission.MANAGE_EXTERNAL_STORAGE",
-              "android.permission.ACCESS_MEDIA_LOCATION",
-              "android.permission.INTERNET",
-              "android.permission.ACCESS_NETWORK_STATE",
-              "android.permission.RECORD_AUDIO",
-              "android.permission.POST_NOTIFICATIONS",
-              "android.permission.SYSTEM_ALERT_WINDOW",
-              "android.permission.FOREGROUND_SERVICE",
-              "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
-              "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
-              "android.permission.VIBRATE",
-              "android.permission.WAKE_LOCK",
-              "android.permission.RECEIVE_BOOT_COMPLETED",
-              "android.permission.SCHEDULE_EXACT_ALARM",
-              "android.permission.USE_EXACT_ALARM",
-          }
           expected = {"android.permission.READ_MEDIA_VIDEO"}
-          observed = found & access
+          observed = {name for name in found if name.startswith("android.permission.")}
           if observed != expected:
               raise SystemExit(f"Unexpected APK media/network permission set: {sorted(observed)}")
           print("APK permission allowlist is exactly READ_MEDIA_VIDEO.")

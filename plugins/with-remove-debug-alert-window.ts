@@ -12,6 +12,7 @@ const withRemoveDebugAlertWindow: ConfigPlugin = (config) =>
         '<?xml version="1.0" encoding="utf-8"?>',
         '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">',
         '  <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove" />',
+        '  <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" tools:node="remove" />',
         "</manifest>",
         "",
       ].join("\n");
