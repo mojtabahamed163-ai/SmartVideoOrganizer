@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { markHistoryUndone, readSortHistory, removeSortHistoryEntry, saveSortHistoryEntry } from "./history";
+import { markHistoryMoveConfirmed, markHistoryUndone, readSortHistory, removeSortHistoryEntry, saveSortHistoryEntry } from "./history";
 import type { MovedVideo, SortHistoryEntry } from "./types";
 
 const storage = vi.hoisted(() => ({ raw: null as string | null, readError: false, writes: 0 }));
@@ -55,6 +55,25 @@ describe("local sort history undo state", () => {
     await markHistoryUndone(entry.id);
 
     expect(await readSortHistory()).toEqual([{ ...entry, moved: [failedMove] }]);
+  });
+
+  it("confirms a pending move and increments its category exactly once", async () => {
+    await saveSortHistoryEntry(entry);
+
+    await markHistoryMoveConfirmed(entry.id, failedMove.videoId);
+    await markHistoryMoveConfirmed(entry.id, failedMove.videoId);
+
+    const [saved] = await readSortHistory();
+    expect(saved.moved.find((move) => move.videoId === failedMove.videoId)?.state).toBe("moved");
+    expect(saved.categories).toEqual({ ألعاب: 2 });
+  });
+
+  it("does not confirm a move if the record cannot be read", async () => {
+    storage.raw = JSON.stringify([entry]);
+    storage.readError = true;
+
+    await expect(markHistoryMoveConfirmed(entry.id, failedMove.videoId)).rejects.toThrow("حماية بياناته");
+    expect(storage.writes).toBe(0);
   });
 
   it("does not allow deleting an entry with an unresolved pending intent", async () => {

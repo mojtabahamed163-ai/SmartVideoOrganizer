@@ -76,3 +76,24 @@ export function markHistoryUndone(id: string, remainingMoved: MovedVideo[] = [])
     await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(updated));
   });
 }
+
+export function markHistoryMoveConfirmed(entryId: string, videoId: string): Promise<void> {
+  return withHistoryLock(async () => {
+    const current = await readSortHistoryUnlocked();
+    const entryIndex = current.findIndex((entry) => entry.id === entryId);
+    if (entryIndex < 0) throw new Error("لم يعد سجل عملية الفرز موجوداً.");
+
+    const entry = current[entryIndex];
+    const moveIndex = entry.moved.findIndex((move) => move.videoId === videoId);
+    if (moveIndex < 0) throw new Error("لم تعد نية نقل الفيديو موجودة في السجل.");
+    if (entry.moved[moveIndex].state !== "pending") return;
+
+    const moved = [...entry.moved];
+    moved[moveIndex] = { ...moved[moveIndex], state: "moved" };
+    const categories = { ...entry.categories };
+    categories[moved[moveIndex].category] = (categories[moved[moveIndex].category] ?? 0) + 1;
+    const next = [...current];
+    next[entryIndex] = { ...entry, moved, categories };
+    await AsyncStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+  });
+}

@@ -4,8 +4,8 @@ import { useCallback, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
-import { markHistoryUndone, readSortHistory } from "@/lib/videoOrganizer/history";
-import { undoMovedVideo } from "@/lib/videoOrganizer/media";
+import { markHistoryMoveConfirmed, markHistoryUndone, readSortHistory } from "@/lib/videoOrganizer/history";
+import { resolvePendingVideoMove, undoMovedVideo } from "@/lib/videoOrganizer/media";
 import { getAppPalette } from "@/lib/videoOrganizer/ui";
 import type { MovedVideo, SortHistoryEntry } from "@/lib/videoOrganizer/types";
 import { useThemeContext } from "@/lib/theme-provider";
@@ -16,6 +16,7 @@ export default function HistoryScreen() {
   const [history, setHistory] = useState<SortHistoryEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [undoing, setUndoing] = useState("");
+  const [resolvingPending, setResolvingPending] = useState("");
   const [message, setMessage] = useState("");
   const [historyError, setHistoryError] = useState("");
   const undoActiveRef = useRef(false);
@@ -65,6 +66,26 @@ export default function HistoryScreen() {
     }
   };
 
+  const resolvePending = async (entry: SortHistoryEntry, move: MovedVideo) => {
+    if (undoActiveRef.current || move.state !== "pending") return;
+    undoActiveRef.current = true;
+    const actionId = `${entry.id}:${move.videoId}`;
+    setResolvingPending(actionId);
+    setMessage("");
+    try {
+      await resolvePendingVideoMove(move);
+      await markHistoryMoveConfirmed(entry.id, move.videoId);
+      setMessage(`تم التحقق من حركة «${move.filename}». يمكنك التراجع عنها الآن من السجل.`);
+    } catch (caught) {
+      const detail = caught instanceof Error ? caught.message : "تعذر التحقق من الحالة الحالية.";
+      setMessage(`تعذر حسم نية «${move.filename}»: ${detail} بقيت النية محفوظة في السجل، ولم يُحذف أي فيديو.`);
+    } finally {
+      await refresh();
+      undoActiveRef.current = false;
+      setResolvingPending("");
+    }
+  };
+
   return (
     <ScreenContainer>
       <ScrollView contentContainerStyle={[styles.content, { backgroundColor: colors.background }]}>
@@ -106,9 +127,25 @@ export default function HistoryScreen() {
                   <View style={[styles.divider, { backgroundColor: colors.border }]} />
                   <Text style={[styles.detail, { color: colors.muted }]}>تمت معالجة {entry.processed.toLocaleString("ar")} فيديو{entry.cancelled ? " · أُوقفت العملية" : ""}</Text>
                   <Text style={[styles.detail, { color: colors.muted }]}>{categorySummary || "لم يُنقل أي فيديو"}</Text>
-                  {pendingCount > 0 && <Text style={[styles.detail, { color: colors.danger }]}>{pendingCount.toLocaleString("ar")} نوايا نقل غير محسومة؛ لم تُحسب كحركات مكتملة ولن نحاول التراجع عنها تلقائياً.</Text>}
+                  {pendingCount > 0 && <Text style={[styles.detail, { color: colors.danger }]}>{pendingCount.toLocaleString("ar")} نوايا نقل غير محسومة. افحص كل فيديو لمصالحة الحركة أو إعادة المحاولة؛ لن يُنقل أي أصل ما لم يطابق المعرّف والحجم والمسار المسجلين.</Text>}
+                  {entry.moved.filter((move) => move.state === "pending").map((move) => {
+                    const actionId = `${entry.id}:${move.videoId}`;
+                    return (
+                      <View key={actionId} style={[styles.pendingCard, { backgroundColor: colors.elevated, borderColor: colors.border }]}>
+                        <Text numberOfLines={2} style={[styles.detail, { color: colors.text }]}>{move.filename}</Text>
+                        <Pressable
+                          disabled={Boolean(undoing) || Boolean(resolvingPending)}
+                          onPress={() => void resolvePending(entry, move)}
+                          style={[styles.undoButton, { borderColor: colors.border, opacity: resolvingPending === actionId ? 0.6 : 1 }]}
+                        >
+                          {resolvingPending === actionId ? <ActivityIndicator size="small" color={colors.primary} /> : <MaterialCommunityIcons name="shield-check-outline" size={17} color={colors.primary} />}
+                          <Text style={[styles.undoText, { color: colors.primary }]}>{resolvingPending === actionId ? "جارٍ التحقق..." : "تحقق من الحركة أو أعد المحاولة"}</Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })}
                   {movedCount > 0 && (
-                    <Pressable disabled={Boolean(undoing)} onPress={() => void undoEntry(entry)} style={[styles.undoButton, { borderColor: colors.border, opacity: undoing === entry.id ? 0.6 : 1 }]}>
+                    <Pressable disabled={Boolean(undoing) || Boolean(resolvingPending)} onPress={() => void undoEntry(entry)} style={[styles.undoButton, { borderColor: colors.border, opacity: undoing === entry.id || resolvingPending ? 0.6 : 1 }]}>
                       {undoing === entry.id ? <ActivityIndicator size="small" color={colors.primary} /> : <MaterialCommunityIcons name="undo-variant" size={17} color={colors.primary} />}
                       <Text style={[styles.undoText, { color: colors.primary }]}>{undoing === entry.id ? "جارٍ التراجع..." : `تراجع عن نقل ${movedCount.toLocaleString("ar")} فيديو`}</Text>
                     </Pressable>
@@ -141,6 +178,7 @@ const styles = StyleSheet.create({
   list: { gap: 12 },
   card: { borderWidth: 1, borderRadius: 20, padding: 15, gap: 12 },
   cardTop: { flexDirection: "row-reverse", alignItems: "center", gap: 11 },
+  pendingCard: { borderWidth: 1, borderRadius: 14, padding: 10, gap: 6 },
   folderIcon: { width: 42, height: 42, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   cardText: { flex: 1, alignItems: "flex-end", gap: 4 },
   folderName: { maxWidth: "100%", fontSize: 14, fontWeight: "700", writingDirection: "rtl" },

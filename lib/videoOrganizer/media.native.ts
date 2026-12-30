@@ -6,6 +6,7 @@ import { getVideoMoverModule } from "../../modules/video-mover/src/VideoMoverMod
 import { isVideoMediaType } from "./classification";
 import { assertExactVideoSnapshot, assertSafeDestinationPath, type VideoMoveDestinationKind } from "./move-contract";
 import { moveAfterPersistingIntent } from "./move-intent";
+import { choosePendingMoveRecovery } from "./pending-move-contract";
 import { chooseUndoAction } from "./undo-contract";
 import type { MovedVideo, VideoAsset, VideoCategory, VideoFolder } from "./types";
 
@@ -140,6 +141,38 @@ export async function moveVideoToCategory(
     () => nativeMover().moveVideo(snapshot.id, snapshot.fileSizeBytes, snapshot.relativePath, toRelativePath, "category"),
   );
   assertExactVideoSnapshot(result, { id: snapshot.id, fileSizeBytes: snapshot.fileSizeBytes, relativePath: toRelativePath });
+  return { ...pending, state: "moved" };
+}
+
+export async function resolvePendingVideoMove(pending: MovedVideo): Promise<MovedVideo> {
+  if (Platform.OS !== "android" || Number(Platform.Version) < 33) throw new Error("يتطلب استئناف النقل Android 13 أو أحدث.");
+  if (pending.state !== "pending") throw new Error("هذه الحركة ليست نية معلقة.");
+  if (!Number.isSafeInteger(pending.fileSizeBytes) || pending.fileSizeBytes <= 0) {
+    throw new Error("حجم الفيديو المسجل غير صالح؛ بقيت النية دون تغيير.");
+  }
+  if (pending.toRelativePath !== `${SORTED_PATH_PREFIX}${pending.category}/`) {
+    throw new Error("وجهة النية لا تطابق فئتها المسجلة؛ بقيت النية دون تغيير.");
+  }
+  assertSafeDestinationPath(pending.fromRelativePath, "restore");
+  assertSafeDestinationPath(pending.toRelativePath, "category");
+
+  const module = nativeMover();
+  const current = await module.getVideoSnapshot(pending.videoId);
+  const action = choosePendingMoveRecovery(current, pending);
+  if (action === "confirm-moved") return { ...pending, state: "moved" };
+
+  const result = await module.moveVideo(
+    pending.videoId,
+    pending.fileSizeBytes,
+    pending.fromRelativePath,
+    pending.toRelativePath,
+    "category",
+  );
+  assertExactVideoSnapshot(result, {
+    id: pending.videoId,
+    fileSizeBytes: pending.fileSizeBytes,
+    relativePath: pending.toRelativePath,
+  });
   return { ...pending, state: "moved" };
 }
 
