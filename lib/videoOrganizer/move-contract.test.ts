@@ -35,6 +35,7 @@ describe("MediaStore move verification", () => {
 describe("MediaStore destination paths", () => {
   it("keeps classified destinations under Movies", () => {
     expect(() => assertSafeDestinationPath("Movies/فيديوهات_مرتبة - ألعاب/", "category")).not.toThrow();
+    expect(() => assertSafeDestinationPath("Movies/فيديوهات_مرتبة - مراجعات تقنية/", "category")).not.toThrow();
     expect(() => assertSafeDestinationPath("DCIM/Camera/", "category")).toThrow();
   });
 
@@ -53,6 +54,8 @@ describe("MediaStore destination paths", () => {
 
   it("rejects category paths that are not safe Movies folders", () => {
     expect(() => assertSafeDestinationPath("Movies/../DCIM/", "category")).toThrow();
+    expect(() => assertSafeDestinationPath("Movies/فيديوهات_مرتبة - ../DCIM/", "category")).toThrow();
+    expect(() => assertSafeDestinationPath(`Movies/فيديوهات_مرتبة - ${"x".repeat(49)}/`, "category")).toThrow();
     expect(() => assertSafeDestinationPath("Movies/Category", "category")).toThrow();
   });
 });

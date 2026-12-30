@@ -1,15 +1,14 @@
-import { isValidVideoCategory } from "./classification";
-import type { VideoCategory } from "./types";
+import { isSafeVideoFolderName } from "./folder-names";
 
 /** A classification candidate considered for a category batch. */
 export interface VideoCandidate {
   videoId: string;
-  category: VideoCategory | null;
+  category: string | null;
   confidence: number;
 }
 
 /** Ready groups contain only categories that reached the minimum batch size. */
-export type ReadyBatches = Partial<Record<VideoCategory, VideoCandidate[]>>;
+export type ReadyBatches = Record<string, VideoCandidate[]>;
 
 /** Candidates waiting for their category to reach the minimum batch size. */
 export type WaitingCandidates = Map<string, VideoCandidate>;
@@ -44,7 +43,7 @@ export function buildCategoryBatches(
     if (videoId !== null) latestByVideoId.set(videoId, candidate);
   }
 
-  const groups = new Map<VideoCategory, VideoCandidate[]>();
+  const groups = new Map<string, VideoCandidate[]>();
   const eligibleByVideoId = new Map<string, VideoCandidate>();
 
   for (const [videoId, candidate] of latestByVideoId) {
@@ -82,7 +81,7 @@ function getVideoId(candidate: unknown): string | null {
   return typeof videoId === "string" && videoId.trim().length > 0 ? videoId : null;
 }
 
-function isEligibleCandidate(candidate: unknown): candidate is VideoCandidate & { category: VideoCategory } {
+function isEligibleCandidate(candidate: unknown): candidate is VideoCandidate & { category: string } {
   if (typeof candidate !== "object" || candidate === null) return false;
   if (!("videoId" in candidate) || !("category" in candidate) || !("confidence" in candidate)) {
     return false;
@@ -93,7 +92,7 @@ function isEligibleCandidate(candidate: unknown): candidate is VideoCandidate & 
     typeof videoId === "string" &&
     videoId.trim().length > 0 &&
     typeof category === "string" &&
-    isValidVideoCategory(category) &&
+    isSafeVideoFolderName(category) &&
     typeof confidence === "number" &&
     Number.isFinite(confidence) &&
     confidence >= MINIMUM_CONFIDENCE &&

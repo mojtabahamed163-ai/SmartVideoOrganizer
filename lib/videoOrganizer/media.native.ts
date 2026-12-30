@@ -4,12 +4,13 @@ import { Platform } from "react-native";
 import { getVideoMoverModule } from "../../modules/video-mover/src/VideoMoverModule";
 
 import { isVideoMediaType } from "./classification";
+import { getSortedVideoFolderPath } from "./folder-names";
 import { assertExactVideoSnapshot, assertSafeDestinationPath, type VideoMoveDestinationKind } from "./move-contract";
 import { moveAfterPersistingIntent } from "./move-intent";
 import { choosePendingMoveRecovery } from "./pending-move-contract";
 import { chooseUndoAction } from "./undo-contract";
 import { addVideoFileSize } from "./video-folder-size";
-import type { MovedVideo, VideoAsset, VideoCategory, VideoFolder } from "./types";
+import type { MovedVideo, VideoAsset, VideoFolder } from "./types";
 
 type MediaStoreSnapshot = {
   id: string;
@@ -31,8 +32,6 @@ type NativeVideoMover = {
 };
 
 const PAGE_SIZE = 200;
-const SORTED_PATH_PREFIX = "Movies/فيديوهات_مرتبة - ";
-
 export interface VideoPermissionState {
   granted: boolean;
   canAskAgain: boolean;
@@ -146,7 +145,7 @@ export async function getVideoRelativePath(videoId: string): Promise<string> {
 
 export async function moveVideoToCategory(
   video: VideoAsset,
-  category: VideoCategory,
+  category: string,
   onPrepared: (pending: MovedVideo) => Promise<void>,
 ): Promise<MovedVideo> {
   if (Platform.OS !== "android" || Number(Platform.Version) < 33) throw new Error("يتطلب النقل الآمن Android 13 أو أحدث.");
@@ -160,7 +159,7 @@ export async function moveVideoToCategory(
   // Android MediaProvider does not guarantee moving an item back into the storage root.
   // Keep root-level videos untouched rather than creating a move that cannot be safely undone.
   assertSafeDestinationPath(snapshot.relativePath, "restore");
-  const toRelativePath = `${SORTED_PATH_PREFIX}${category}/`;
+  const toRelativePath = getSortedVideoFolderPath(category);
   assertSafeDestinationPath(toRelativePath, "category");
   if (snapshot.relativePath === toRelativePath) throw new Error("الفيديو موجود مسبقاً في مجلد هذه الفئة.");
 
@@ -188,7 +187,13 @@ export async function resolvePendingVideoMove(pending: MovedVideo): Promise<Move
   if (!Number.isSafeInteger(pending.fileSizeBytes) || pending.fileSizeBytes <= 0) {
     throw new Error("حجم الفيديو المسجل غير صالح؛ بقيت النية دون تغيير.");
   }
-  if (pending.toRelativePath !== `${SORTED_PATH_PREFIX}${pending.category}/`) {
+  let expectedCategoryPath: string;
+  try {
+    expectedCategoryPath = getSortedVideoFolderPath(pending.category);
+  } catch {
+    throw new Error("وجهة النية ليست مجلداً آمناً؛ بقيت النية دون تغيير.");
+  }
+  if (pending.toRelativePath !== expectedCategoryPath) {
     throw new Error("وجهة النية لا تطابق فئتها المسجلة؛ بقيت النية دون تغيير.");
   }
   assertSafeDestinationPath(pending.fromRelativePath, "restore");

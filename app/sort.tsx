@@ -1,20 +1,32 @@
 import { MaterialCommunityIcons } from "@expo/vector-icons";
 import { useKeepAwake } from "expo-keep-awake";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { VideoView, useVideoPlayer } from "expo-video";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { ScreenContainer } from "@/components/screen-container";
 import { analyzeVideoLocally, type ProcessingMode } from "@/lib/videoOrganizer/analyze";
 import { downloadAudioModel, getAudioModelDownloadProgress, getAudioModelStatus, getStoredBatchCandidates, updateStoredBatchState } from "@/lib/videoOrganizer/audio";
 import { buildCategoryBatches, MINIMUM_BATCH_SIZE, type VideoCandidate } from "@/lib/videoOrganizer/batch-queue";
-import { isValidVideoCategory } from "@/lib/videoOrganizer/classification";
+import { VIDEO_CATEGORIES } from "@/lib/videoOrganizer/types";
+import { isSafeVideoFolderName, normalizeVideoFolderName } from "@/lib/videoOrganizer/folder-names";
 import { readSortHistory, saveSortHistoryEntry } from "@/lib/videoOrganizer/history";
 import { getVideosByIds, getVideosForFolder, getVideoPermissionState, getVideoRelativePath, moveVideoToCategory } from "@/lib/videoOrganizer/media";
 import { UnsafeRestoreDestinationError } from "@/lib/videoOrganizer/move-contract";
 import { getAppPalette } from "@/lib/videoOrganizer/ui";
-import type { SortHistoryEntry, VideoCategory } from "@/lib/videoOrganizer/types";
+import type { SortHistoryEntry } from "@/lib/videoOrganizer/types";
+import type { HumanReviewHandler, HumanReviewRequest, ReviewDecision } from "@/lib/videoOrganizer/learning";
 import { useThemeContext } from "@/lib/theme-provider";
+
+function ReviewPreview({ uri }: { uri: string }) {
+  const player = useVideoPlayer(uri, (instance) => {
+    instance.muted = true;
+    instance.loop = true;
+    instance.play();
+  });
+  return <VideoView player={player} style={styles.reviewVideo} nativeControls={false} contentFit="contain" />;
+}
 
 export default function SortScreen() {
   useKeepAwake();
@@ -45,10 +57,33 @@ export default function SortScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [summary, setSummary] = useState("");
+  const [reviewRequest, setReviewRequest] = useState<HumanReviewRequest | null>(null);
+  const [reviewFolderDraft, setReviewFolderDraft] = useState("");
+  const [reviewError, setReviewError] = useState("");
+  const reviewResolveRef = useRef<((decision: ReviewDecision) => void) | null>(null);
 
   useEffect(() => {
     if (Platform.OS === "android") void getAudioModelStatus().then(setModelStatus).catch(() => undefined);
   }, []);
+
+  useEffect(() => () => {
+    reviewResolveRef.current?.({ kind: "cancel" });
+    reviewResolveRef.current = null;
+  }, []);
+
+  const requestHumanReview: HumanReviewHandler = (request) => new Promise((resolve) => {
+    reviewResolveRef.current = resolve;
+    setReviewFolderDraft("");
+    setReviewError("");
+    setReviewRequest(request);
+  });
+
+  const finishReview = (decision: ReviewDecision) => {
+    const resolve = reviewResolveRef.current;
+    reviewResolveRef.current = null;
+    setReviewRequest(null);
+    resolve?.(decision);
+  };
 
   const installModel = async (language: "arabic" | "english") => {
     if (downloadingLanguage) return;
@@ -105,8 +140,8 @@ export default function SortScreen() {
         if (cancelRef.current) break;
         setCurrentName(video.filename);
         try {
-          const result = await analyzeVideoLocally(video, modeRef.current);
-          if (!result.category) setSkippedCount((count) => count + 1);
+          const result = await analyzeVideoLocally(video, modeRef.current, requestHumanReview);
+          if (!result || !result.category) setSkippedCount((count) => count + 1);
         } catch (caught) {
           if (caught instanceof Error && caught.message.includes("سجل النقل")) throw caught;
           if (caught instanceof UnsafeRestoreDestinationError) unsafeRootSkipped += 1;
@@ -120,10 +155,10 @@ export default function SortScreen() {
         if (modeRef.current === "battery") await new Promise((resolve) => setTimeout(resolve, 220));
       }
 
-      const storedCandidates = await getStoredBatchCandidates();
+      const storedCandidates = cancelRef.current ? [] : await getStoredBatchCandidates();
       const eligibleCandidates: VideoCandidate[] = storedCandidates
-        .filter((candidate) => isValidVideoCategory(candidate.category))
-        .map((candidate) => ({ ...candidate, category: candidate.category as VideoCategory }));
+        .filter((candidate) => isSafeVideoFolderName(candidate.category))
+        .map((candidate) => ({ ...candidate, category: candidate.category }));
       const { readyBatches, waiting } = buildCategoryBatches(eligibleCandidates, []);
       const savedHistory = await readSortHistory();
       const unresolvedMoveIds = new Set(
@@ -131,7 +166,7 @@ export default function SortScreen() {
       );
       for (const [rawCategory, candidates] of Object.entries(readyBatches)) {
         if (!candidates?.length) continue;
-        const category = rawCategory as VideoCategory;
+        const category = rawCategory;
         const candidateIds = candidates.map((candidate) => candidate.videoId);
         await updateStoredBatchState(candidateIds, "ready");
         const batchVideos = await getVideosByIds(candidateIds);
@@ -369,6 +404,59 @@ export default function SortScreen() {
           <Text style={[styles.footnoteText, { color: colors.muted }]}>تُحلل إطارات الفيديو والصوت محلياً، ويُحفظ نص التحليل في Room على الجهاز. الصور لا تُفحص. الاتصال لا يُستخدم إلا عند اختيار تنزيل نموذج رسمي.</Text>
         </View>
       </ScrollView>
+      <Modal visible={!!reviewRequest} transparent animationType="fade" onRequestClose={() => { cancelRef.current = true; finishReview({ kind: "cancel" }); }}>
+        <View style={styles.reviewBackdrop}>
+          <View style={[styles.reviewCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <ScrollView contentContainerStyle={styles.reviewContent} keyboardShouldPersistTaps="handled">
+              <Text style={[styles.reviewTitle, { color: colors.text }]}>نحتاج اختيارك قبل متابعة الفرز</Text>
+              <Text style={[styles.reviewHint, { color: colors.muted }]}>الثقة أقل من ٦٠٪، لكن وُجد نص ذو معنى. لن يُنقل هذا الفيديو قبل اختيارك.</Text>
+              {reviewRequest ? <ReviewPreview key={reviewRequest.video.id} uri={reviewRequest.video.uri} /> : null}
+              <Text style={[styles.reviewFilename, { color: colors.text }]}>{reviewRequest?.video.filename ?? ""}</Text>
+              <View style={[styles.reviewTextBlock, { backgroundColor: colors.elevated }]}>
+                <Text style={[styles.reviewLabel, { color: colors.primary }]}>النص المرئي المستخرج (OCR)</Text>
+                <Text selectable style={[styles.reviewBody, { color: colors.text }]}>{reviewRequest?.result.extractedText.trim() || "لم يُستخرج نص مرئي."}</Text>
+              </View>
+              <View style={[styles.reviewTextBlock, { backgroundColor: colors.elevated }]}>
+                <Text style={[styles.reviewLabel, { color: colors.primary }]}>التفريغ الصوتي المحلي</Text>
+                <Text selectable style={[styles.reviewBody, { color: colors.text }]}>{reviewRequest?.result.speechText.trim() || "لم يُستخرج تفريغ صوتي."}</Text>
+              </View>
+              <Text style={[styles.reviewLabel, { color: colors.text }]}>اختر فئة محفوظة</Text>
+              <View style={styles.reviewCategories}>
+                {VIDEO_CATEGORIES.map((category) => (
+                  <Pressable key={category} onPress={() => finishReview({ kind: "folder", folderName: category })} style={[styles.reviewCategory, { backgroundColor: colors.elevated, borderColor: colors.border }]}>
+                    <Text style={[styles.reviewCategoryText, { color: colors.text }]}>{category}</Text>
+                  </Pressable>
+                ))}
+              </View>
+              <Text style={[styles.reviewLabel, { color: colors.text }]}>أو اكتب اسماً لمجلد جديد</Text>
+              <TextInput
+                value={reviewFolderDraft}
+                onChangeText={(value) => { setReviewFolderDraft(value); setReviewError(""); }}
+                placeholder="مثال: وصفات منزلية"
+                placeholderTextColor={colors.muted}
+                maxLength={48}
+                style={[styles.reviewInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.background }]}
+                textAlign="right"
+              />
+              {reviewError ? <Text style={[styles.reviewError, { color: colors.danger }]}>{reviewError}</Text> : null}
+              <Pressable onPress={() => {
+                const folderName = normalizeVideoFolderName(reviewFolderDraft);
+                if (!folderName) { setReviewError("استخدم ١–٤٨ حرفاً أو رقماً أو مسافة أو _()- فقط."); return; }
+                finishReview({ kind: "folder", folderName });
+              }} style={[styles.reviewSubmit, { backgroundColor: colors.primary }]}>
+                <Text style={[styles.reviewSubmitText, { color: colors.primaryText }]}>اعتماد المجلد والتعلّم</Text>
+              </Pressable>
+              <Text style={[styles.reviewBatchHint, { color: colors.muted }]}>يُحفظ اختيارك محلياً للتعلّم. يدخل الفيديو قائمة الانتظار؛ لن يُنشأ مجلد أو يبدأ النقل حتى تكتمل مجموعة من ٥ فيديوهات للفئة.</Text>
+              <Pressable onPress={() => finishReview({ kind: "ignore" })} style={[styles.reviewIgnore, { borderColor: colors.border }]}>
+                <Text style={[styles.reviewIgnoreText, { color: colors.text }]}>تجاهل هذا الفيديو وتعلّم القرار</Text>
+              </Pressable>
+              <Pressable onPress={() => { cancelRef.current = true; finishReview({ kind: "cancel" }); }} style={styles.reviewCancel}>
+                <Text style={[styles.reviewCancelText, { color: colors.muted }]}>إلغاء الفرز دون قرار</Text>
+              </Pressable>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </ScreenContainer>
   );
 }
@@ -437,4 +525,26 @@ const styles = StyleSheet.create({
   secondaryActionText: { fontSize: 12, fontWeight: "700", writingDirection: "rtl" },
   footnote: { flexDirection: "row-reverse", alignItems: "flex-start", gap: 9, borderWidth: 1, borderRadius: 15, padding: 12, marginTop: 2 },
   footnoteText: { flex: 1, fontSize: 11, lineHeight: 18, textAlign: "right", writingDirection: "rtl" },
+  reviewBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.66)", justifyContent: "center", padding: 14 },
+  reviewCard: { maxHeight: "94%", borderWidth: 1, borderRadius: 22, overflow: "hidden" },
+  reviewContent: { padding: 17, gap: 11 },
+  reviewTitle: { textAlign: "right", writingDirection: "rtl", fontSize: 17, fontWeight: "800" },
+  reviewHint: { textAlign: "right", writingDirection: "rtl", fontSize: 11, lineHeight: 18 },
+  reviewVideo: { width: "100%", height: 185, borderRadius: 13, backgroundColor: "#000" },
+  reviewFilename: { textAlign: "right", writingDirection: "rtl", fontSize: 11, fontWeight: "700" },
+  reviewTextBlock: { borderRadius: 13, padding: 10, gap: 5 },
+  reviewLabel: { textAlign: "right", writingDirection: "rtl", fontSize: 11, fontWeight: "800" },
+  reviewBody: { textAlign: "right", writingDirection: "rtl", fontSize: 11, lineHeight: 18 },
+  reviewCategories: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 7 },
+  reviewCategory: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 8 },
+  reviewCategoryText: { textAlign: "right", writingDirection: "rtl", fontSize: 10, fontWeight: "700" },
+  reviewInput: { minHeight: 44, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, fontSize: 12, writingDirection: "rtl" },
+  reviewError: { textAlign: "right", writingDirection: "rtl", fontSize: 10 },
+  reviewSubmit: { minHeight: 44, borderRadius: 13, alignItems: "center", justifyContent: "center" },
+  reviewSubmitText: { fontSize: 12, fontWeight: "800", writingDirection: "rtl" },
+  reviewBatchHint: { textAlign: "right", writingDirection: "rtl", fontSize: 10, lineHeight: 17 },
+  reviewIgnore: { minHeight: 43, borderWidth: 1, borderRadius: 13, alignItems: "center", justifyContent: "center" },
+  reviewIgnoreText: { fontSize: 11, fontWeight: "700", writingDirection: "rtl" },
+  reviewCancel: { minHeight: 37, alignItems: "center", justifyContent: "center" },
+  reviewCancelText: { fontSize: 11, writingDirection: "rtl" },
 });

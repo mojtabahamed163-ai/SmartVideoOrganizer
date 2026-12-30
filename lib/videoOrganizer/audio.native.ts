@@ -1,6 +1,7 @@
 import { Platform } from "react-native";
 
-import { getVideoAudioModule, type AudioLanguage, type AudioModelDownloadProgress, type AudioModelStatus, type CachedVideoAnalysis, type SpeechTranscript, type StoredBatchCandidate } from "../../modules/video-audio/src/VideoAudioModule";
+import { getVideoAudioModule, type AudioLanguage, type AudioModelDownloadProgress, type AudioModelStatus, type CachedVideoAnalysis, type SpeechTranscript, type StoredBatchCandidate, type StoredLearningDecision } from "../../modules/video-audio/src/VideoAudioModule";
+import type { LearnedDecision } from "./learning";
 
 function nativeAudioModule() {
   if (Platform.OS !== "android") throw new Error("تحليل الصوت المحلي متاح في تطبيق Android فقط.");
@@ -36,6 +37,17 @@ export function getCachedVideoAnalysis(
 
 export function getStoredBatchCandidates(): Promise<StoredBatchCandidate[]> {
   return nativeAudioModule().getBatchCandidates();
+}
+
+export function getLearnedDecisions(): Promise<LearnedDecision[]> {
+  return nativeAudioModule().getLearningDecisions();
+}
+
+export function saveLearnedDecision(
+  decision: Omit<LearnedDecision, "ruleId" | "createdAtMs">,
+): Promise<boolean> {
+  const stored: Omit<StoredLearningDecision, "ruleId" | "createdAtMs"> = decision;
+  return nativeAudioModule().saveLearningDecision(JSON.stringify(stored));
 }
 
 export function updateStoredBatchState(

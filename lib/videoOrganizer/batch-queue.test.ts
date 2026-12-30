@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { buildCategoryBatches, type VideoCandidate } from "./batch-queue";
-import type { VideoCategory } from "./types";
 
-const category: VideoCategory = "ألعاب";
+const category = "ألعاب";
 
 function candidate(videoId: string, overrides: Partial<VideoCandidate> = {}): VideoCandidate {
   return { videoId, category, confidence: 0.8, ...overrides };
@@ -73,12 +72,12 @@ describe("buildCategoryBatches", () => {
     expect(batch?.find(({ videoId }) => videoId === "repeat")?.confidence).toBe(0.99);
   });
 
-  it("excludes null, invalid, and low-confidence candidates from both batches and waiting", () => {
+  it("excludes null and low-confidence candidates while accepting safe custom folder names", () => {
     const invalidCandidates = [
       candidate("uncategorized", { category: null }),
       candidate("low-confidence", { confidence: 0.59 }),
-      candidate("unknown-category", { category: "not-a-category" as VideoCategory }),
       candidate("invalid-confidence", { confidence: Number.NaN }),
+      candidate("unsafe-category", { category: "../صور" }),
     ];
 
     const result = buildCategoryBatches([], [
@@ -87,6 +86,7 @@ describe("buildCategoryBatches", () => {
       candidate("eligible-2"),
       candidate("eligible-3"),
       candidate("eligible-4"),
+      candidate("custom-folder", { category: "وصفات منزلية" }),
     ]);
 
     expect(result.readyBatches[category]).toBeUndefined();
@@ -95,7 +95,19 @@ describe("buildCategoryBatches", () => {
       "eligible-2",
       "eligible-3",
       "eligible-4",
+      "custom-folder",
     ]);
+  });
+
+  it("keeps the five-video threshold for a custom folder decision", () => {
+    const customFolder = "وصفات منزلية";
+    const four = buildCategoryBatches([], Array.from({ length: 4 }, (_, index) => candidate(`custom-${index}`, { category: customFolder })));
+    expect(four.readyBatches[customFolder]).toBeUndefined();
+    expect(four.waiting.size).toBe(4);
+
+    const five = buildCategoryBatches([...four.waiting.values()], [candidate("custom-4", { category: customFolder })]);
+    expect(five.readyBatches[customFolder]).toHaveLength(5);
+    expect(five.waiting.size).toBe(0);
   });
 
   it("drops a stale waiting candidate when a newer value for its id is ineligible", () => {

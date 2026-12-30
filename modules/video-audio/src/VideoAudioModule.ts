@@ -36,6 +36,14 @@ export type CachedVideoAnalysis = {
   analyzedAtMs: number;
 };
 
+export type StoredLearningDecision = {
+  ruleId: string;
+  keywords: string[];
+  targetType: "folder" | "ignore";
+  targetName: string;
+  createdAtMs: number;
+};
+
 export type VideoAudioNativeModule = {
   getModelStatus(): Promise<AudioModelStatus>;
   getDownloadProgress(language: AudioLanguage): Promise<AudioModelDownloadProgress>;
@@ -49,6 +57,8 @@ export type VideoAudioNativeModule = {
   ): Promise<CachedVideoAnalysis | null>;
   getBatchCandidates(): Promise<StoredBatchCandidate[]>;
   setBatchState(videoIdsJson: string, state: "waiting" | "ready" | "moved" | "ignored" | "stale"): Promise<boolean>;
+  getLearningDecisions(): Promise<StoredLearningDecision[]>;
+  saveLearningDecision(decisionJson: string): Promise<boolean>;
   saveCachedAnalysis(recordJson: string): Promise<boolean>;
   deleteCachedAnalysis(videoId: string): Promise<boolean>;
 };

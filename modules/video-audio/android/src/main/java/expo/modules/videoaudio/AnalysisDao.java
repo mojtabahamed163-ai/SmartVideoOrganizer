@@ -19,6 +19,12 @@ public interface AnalysisDao {
   @Query("UPDATE video_analysis SET batchState = :state WHERE videoId IN (:videoIds)")
   void updateBatchState(java.util.List<String> videoIds, String state);
 
+  @Insert(onConflict = OnConflictStrategy.REPLACE)
+  void saveLearningDecision(LearningDecision decision);
+
+  @Query("SELECT * FROM learning_decision ORDER BY createdAtMs DESC LIMIT 200")
+  java.util.List<LearningDecision> getLearningDecisions();
+
   @Query("DELETE FROM video_analysis WHERE videoId = :videoId")
   void delete(String videoId);
 }

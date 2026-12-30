@@ -30,7 +30,7 @@ export interface VideoFolder {
 }
 
 export interface ClassificationResult {
-  category: VideoCategory | null;
+  category: string | null;
   confidence: number;
   reason: string;
   frameSimilarity: number;
@@ -42,7 +42,7 @@ export interface MovedVideo {
   videoId: string;
   filename: string;
   fromAlbumId: string | null;
-  category: VideoCategory;
+  category: string;
   fromRelativePath: string;
   toRelativePath: string;
   fileSizeBytes: number;
@@ -57,6 +57,6 @@ export interface SortHistoryEntry {
   startedAt: string;
   processed: number;
   moved: MovedVideo[];
-  categories: Partial<Record<VideoCategory, number>>;
+  categories: Record<string, number>;
   cancelled: boolean;
 }

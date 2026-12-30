@@ -20,7 +20,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.text.Normalizer
 import java.util.concurrent.ConcurrentHashMap
+import java.util.UUID
 import java.util.zip.ZipInputStream
 import kotlin.math.floor
 import kotlin.math.max
@@ -108,6 +110,40 @@ class VideoAudioModule : Module() {
       }
     }
 
+    AsyncFunction("getLearningDecisions") {
+      val context = appContext.reactContext ?: throw IllegalStateException("سياق التطبيق غير متاح.")
+      AnalysisDatabase.get(context).analysisDao().getLearningDecisions().map { decision ->
+        val keywords = JSONArray(decision.keywordsJson)
+        mapOf(
+          "ruleId" to decision.ruleId,
+          "keywords" to (0 until keywords.length()).map { keywords.getString(it) },
+          "targetType" to decision.targetType,
+          "targetName" to decision.targetName,
+          "createdAtMs" to decision.createdAtMs.toDouble(),
+        )
+      }
+    }
+
+    AsyncFunction("saveLearningDecision") { decisionJson: String ->
+      val decision = JSONObject(decisionJson)
+      val targetType = decision.getString("targetType")
+      val targetName = decision.optString("targetName", "")
+      val keywordsJson = decision.getJSONArray("keywords")
+      val keywords = (0 until keywordsJson.length()).map { keywordsJson.getString(it) }.distinct()
+      require(targetType in setOf("folder", "ignore")) { "نوع قرار التعلم غير مدعوم." }
+      require(keywords.size in 2..8 && keywords.all { isSafeLearningKeyword(it) }) { "كلمات قرار التعلم غير صالحة." }
+      if (targetType == "folder") {
+        require(isSafeManualFolderName(targetName)) { "اسم مجلد التعلم غير آمن." }
+      } else {
+        require(targetName.isEmpty()) { "قرار التجاهل لا يقبل اسم وجهة." }
+      }
+      val context = appContext.reactContext ?: throw IllegalStateException("سياق التطبيق غير متاح.")
+      AnalysisDatabase.get(context).analysisDao().saveLearningDecision(
+        LearningDecision(UUID.randomUUID().toString(), JSONArray(keywords).toString(), targetType, targetName, System.currentTimeMillis())
+      )
+      true
+    }
+
     AsyncFunction("setBatchState") { videoIdsJson: String, state: String ->
       require(state in setOf("waiting", "ready", "moved", "ignored", "stale")) { "حالة الدفعة غير مدعومة." }
       val ids = JSONArray(videoIdsJson).let { array -> (0 until array.length()).map { array.getString(it) }.filter { it.isNotBlank() }.distinct() }
@@ -151,6 +187,21 @@ class VideoAudioModule : Module() {
     val spec = specs[language] ?: return null
     val context = appContext.reactContext ?: return null
     return File(File(context.filesDir, "speech-models"), spec.name)
+  }
+
+  private fun isSafeManualFolderName(value: String): Boolean {
+    val codePoints = value.codePointCount(0, value.length)
+    return codePoints in 1..48 &&
+      value == value.trim() &&
+      Normalizer.normalize(value, Normalizer.Form.NFC) == value &&
+      Regex("^[\\p{L}\\p{N} _()\\-]+$").matches(value)
+  }
+
+  private fun isSafeLearningKeyword(value: String): Boolean {
+    val codePoints = value.codePointCount(0, value.length)
+    return codePoints in 3..32 &&
+      value == value.lowercase() &&
+      Regex("^[\\p{L}\\p{N}]+$").matches(value)
   }
 
   private fun isUsableModel(directory: File): Boolean =

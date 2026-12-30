@@ -134,19 +134,15 @@ class VideoMoverModule : Module() {
         path.none { it.code < 0x20 || it.code == 0x7f } &&
         path.split('/').none { it == "." || it == ".." }
 
-    val allowedCategories = setOf(
-      "تكنولوجيا وأجهزة ذكية",
-      "تصوير ومونتاج",
-      "ألعاب",
-      "أفلام ومسلسلات",
-      "تطوير الذات ونصائح",
-      "خلفيات وموسيقى",
-    )
     val categoryPrefix = "Movies/فيديوهات_مرتبة - "
     val requestedCategory = path.removePrefix(categoryPrefix).removeSuffix("/")
+    val validFolderName =
+      requestedCategory.codePointCount(0, requestedCategory.length) in 1..48 &&
+        requestedCategory == requestedCategory.trim() &&
+        Regex("^[\\p{L}\\p{N} _()\\-]+$").matches(requestedCategory)
     val validCategoryPath =
       destinationKind != "category" ||
-        (path.startsWith(categoryPrefix) && path.endsWith("/") && requestedCategory in allowedCategories)
+        (path.startsWith(categoryPrefix) && path.endsWith("/") && validFolderName)
     val validRestorePath = destinationKind != "restore" || path.isNotEmpty()
     if (!safeRelativePath || !validCategoryPath || !validRestorePath) {
       if (destinationKind == "restore" && path.isEmpty()) {

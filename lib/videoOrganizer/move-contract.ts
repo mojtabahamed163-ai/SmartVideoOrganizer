@@ -1,4 +1,4 @@
-import { VIDEO_CATEGORIES } from "./types";
+import { isSafeSortedVideoFolderPath } from "./folder-names";
 
 export interface MediaStoreSnapshot {
   id: string;
@@ -48,7 +48,7 @@ export function assertSafeDestinationPath(path: string, kind: VideoMoveDestinati
     !path.split("/").some((segment) => segment === "." || segment === "..");
   const validCategoryPath =
     kind !== "category" ||
-    VIDEO_CATEGORIES.some((category) => path === `Movies/فيديوهات_مرتبة - ${category}/`);
+    isSafeSortedVideoFolderPath(path);
 
   if (!safeRelativePath || !validCategoryPath) {
     throw new Error("مسار الوجهة ليس مساراً نسبياً آمناً؛ تبقى وجهة التصنيف ضمن Movies/.");

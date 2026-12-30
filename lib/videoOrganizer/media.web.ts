@@ -1,4 +1,4 @@
-import type { MovedVideo, VideoAsset, VideoCategory, VideoFolder } from "./types";
+import type { MovedVideo, VideoAsset, VideoFolder } from "./types";
 
 export interface VideoPermissionState {
   granted: boolean;
@@ -32,7 +32,7 @@ export async function getVideoRelativePath(_videoId: string): Promise<string> {
 
 export async function moveVideoToCategory(
   _video: VideoAsset,
-  _category: VideoCategory,
+  _category: string,
   _onPrepared: (pending: MovedVideo) => Promise<void>,
 ): Promise<MovedVideo> {
   throw new Error("مكتبة فيديوهات الهاتف غير متاحة في معاينة الويب.");
